@@ -31,7 +31,7 @@ final class TesseractPageOcr {
     use ErrorLog;
 
     /**
-     * @return array{pages: array<int, string>, error: ?string} Seitennummer (1-basiert) → TSV; `error` nennt den Grund, wenn nichts entstand
+     * @return array{pages: array<int, string>, error: ?string} Seitennummer (1-basiert) -> TSV; `error` nennt den Grund, wenn nichts entstand
      */
     public static function tsvPerPage(string $pdfPath, string $language, int $dpi, int $psm): array {
         // Sprachcode -> Modell (tesseract_models), idempotent fuer Aufrufer, die schon aufgeloest haben

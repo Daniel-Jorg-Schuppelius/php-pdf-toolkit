@@ -30,6 +30,6 @@ use Com\Tecnick\Pdf\Tcpdf as TcLibPdf;
         return;
     }
 
-    // tecnickcom/tc-lib-pdf/src/Tcpdf.php → tecnickcom/
+    // tecnickcom/tc-lib-pdf/src/Tcpdf.php -> tecnickcom/
     \define('K_ALLOWED_PATHS', [\dirname($file, 3) . '/']);
 })();
