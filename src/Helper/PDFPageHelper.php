@@ -332,8 +332,8 @@ final class PDFPageHelper {
             '[SHEET]' => $sheet,
             '[MARGIN-MM]' => number_format($marginMm, 2, '.', ''),
             '[ORIENTATION]' => $orientation,
-            // Mehrere Pfade als eine bereits escapte Folge (CommandBuilder übernimmt sie unverändert)
-            '[IMAGES]' => implode(' ', array_map('escapeshellarg', $imagePaths)),
+            // Mehrere Pfade als Liste: ein Argument je Bild
+            '[IMAGES]' => $imagePaths,
         ], ToolTimeout::forSize(...$imagePaths));
         if ($pages === null || !File::exists($outputPath)) {
             return null;
@@ -494,7 +494,7 @@ final class PDFPageHelper {
      * eine Zahl (Seiten oder Blätter des Ergebnisses). Für die Helfer dieses
      * Pakets, nicht für Aufrufer von außen.
      *
-     * @param array<string, string> $replacements
+     * @param array<string, string|list<string>> $replacements
      * @param float|null $timeout Zeitgrenze in Sekunden; null = nach Größe von [INPUT] ({@see ToolTimeout::forSize()})
      */
     public static function runScript(string $executable, string $script, array $replacements, ?float $timeout = null): ?int {
@@ -515,7 +515,7 @@ final class PDFPageHelper {
 
         $output = [];
         $returnCode = 0;
-        $timeout ??= ToolTimeout::forSize($replacements['[INPUT]'] ?? '');
+        $timeout ??= ToolTimeout::forSize(self::inputOf($replacements));
         if (!Shell::executeShellCommand($command . ' 2>&1', $output, $returnCode, timeout: $timeout) || $returnCode !== 0) {
             self::logError('MuPDF-Skript fehlgeschlagen', [
                 'script' => $script,
@@ -544,6 +544,17 @@ final class PDFPageHelper {
     private const NO_REWRITE_SCRIPTS = ['pdf-attach.js'];
 
     /**
+     * Die Eingabedatei eines Skriptaufrufs ([INPUT]); leer, wenn keine genannt ist.
+     *
+     * @param array<string, string|list<string>> $replacements
+     */
+    private static function inputOf(array $replacements): string {
+        $input = $replacements['[INPUT]'] ?? '';
+
+        return is_string($input) ? $input : '';
+    }
+
+    /**
      * Zweiter Versuch auf einer von Ghostscript neu geschriebenen Eingabe:
      * MuPDF 1.19 (Ubuntu 22.04) liest manche PDFlib-Dateien mit Nachtraegen
      * nicht ("object was not found in its object stream"), 1.25 schon;
@@ -551,10 +562,10 @@ final class PDFPageHelper {
      * bleibt. Gilt fuer jedes Skript mit [INPUT] ausser {@see NO_REWRITE_SCRIPTS};
      * ein zweites Scheitern bleibt ein Scheitern.
      *
-     * @param array<string, string> $replacements
+     * @param array<string, string|list<string>> $replacements
      */
     private static function retryAfterRewrite(string $executable, string $script, array $replacements, ?float $timeout): ?int {
-        $input = $replacements['[INPUT]'] ?? '';
+        $input = self::inputOf($replacements);
         $config = Config::getInstance();
         if ($input === '' || !File::exists($input) || in_array($script, self::NO_REWRITE_SCRIPTS, true) || !$config->isExecutableAvailable('gs-rewrite')) {
             return null;

@@ -19,6 +19,7 @@ use ConfigToolkit\CommandBuilder;
 use ConfigToolkit\Contracts\Abstracts\ConfigAbstract;
 use ERRORToolkit\Enums\LogType;
 use InvalidArgumentException;
+use ReflectionClass;
 
 /**
  * Konfigurationsklasse für das PDF-Toolkit.
@@ -27,6 +28,9 @@ use InvalidArgumentException;
  * typisierte Executables für PDF-Operationen bereit.
  */
 final class Config extends ConfigAbstract {
+    /** Ob der installierte CommandBuilder Listen als Platzhalterwert annimmt (null = noch nicht geprueft). */
+    private static ?bool $builderTakesLists = null;
+
     /**
      * Signatur spiegelt ConfigAbstract::__construct(). Der frühere
      * Logger-Parameter entfiel: er wurde nirgends genutzt und stand als
@@ -79,6 +83,65 @@ final class Config extends ConfigAbstract {
         }
         $this->configLoader->reload();
         $this->commandBuilder = new CommandBuilder($this->configLoader);
+    }
+
+    // ----------------------------------------------------------
+    //          Kommandos
+    // ----------------------------------------------------------
+
+    /**
+     * Baut einen Shell-Befehl mit ersetzten Platzhaltern.
+     *
+     * Ein Wert darf eine Liste sein: Sie steht fuer mehrere Argumente an einem
+     * Platzhalter, jedes Element wird einzeln escaped und nie am Inhalt gedeutet.
+     * Werte aus Dokumenten (z. B. der Name eines Anhangs) gehoeren als Liste mit
+     * einem Element hinein - eine Zeichenkette, die wie eine gequotete Tokenfolge
+     * aussieht ('a' '-o' '/pfad'), uebernaehme der CommandBuilder sonst unveraendert
+     * als mehrere Argumente (Scan 03.12.2026, S4-07).
+     *
+     * @param array<string, string|list<string>> $replacements
+     * @param list<string> $extraArgs
+     */
+    public function buildCommand(string $name, array $replacements = [], array $extraArgs = []): ?string {
+        return parent::buildCommand($name, self::listReplacements($replacements), $extraArgs);
+    }
+
+    /**
+     * Baut einen Java-Befehl (java -jar ...) mit ersetzten Platzhaltern; Listen wie
+     * bei {@see buildCommand()}.
+     *
+     * @param array<string, string|list<string>> $replacements
+     * @param list<string> $extraArgs
+     */
+    public function buildJavaCommand(string $name, array $replacements = [], array $extraArgs = []): ?string {
+        return parent::buildJavaCommand($name, self::listReplacements($replacements), $extraArgs);
+    }
+
+    /**
+     * Reicht Listenwerte an den CommandBuilder durch, sofern er sie kennt (config-toolkit
+     * mit strengem Modus). Ein aelterer CommandBuilder bekommt stattdessen die einzeln
+     * escapte Folge als Zeichenkette - er uebernimmt sie unveraendert, das Ergebnis ist
+     * dasselbe: ein Argument je Listenelement. Der Rueckgabetyp bleibt offen, weil die
+     * angenommenen Werte von der installierten Fassung abhaengen.
+     *
+     * @param array<string, string|list<string>> $replacements
+     * @return array<string, mixed>
+     */
+    private static function listReplacements(array $replacements): array {
+        // Reflection statt method_exists(): die Antwort haengt von der installierten
+        // Fassung ab und darf von der statischen Analyse nicht vorweggenommen werden.
+        self::$builderTakesLists ??= (new ReflectionClass(CommandBuilder::class))->hasMethod('setStrictMode');
+        if (self::$builderTakesLists) {
+            return $replacements;
+        }
+
+        foreach ($replacements as $placeholder => $value) {
+            if (is_array($value)) {
+                $replacements[$placeholder] = implode(' ', array_map(static fn ($element): string => escapeshellarg((string) $element), $value));
+            }
+        }
+
+        return $replacements;
     }
 
     // ----------------------------------------------------------
