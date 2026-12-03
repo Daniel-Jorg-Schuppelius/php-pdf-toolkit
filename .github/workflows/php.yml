@@ -114,15 +114,15 @@ jobs:
     # in der Suite mit, uebersprangen dort aber still, wenn ein Werkzeug fehlt
     # (Scan 03.12.2026 K3-21: 19 uebersprungen). integration muss hier
     # vollstaendig laufen. external braucht wkhtmltopdf, das Debian 13 und
-    # Ubuntu 26.04 nicht mehr fuehren (WkhtmltopdfWriter veraltet seit 0.34.0) -
-    # fehlt es, steht ein Hinweis im Lauf statt eines stillen Sprungs.
+    # Ubuntu 26.04 nicht mehr fuehren - fehlt es, steht ein Hinweis im Lauf
+    # statt eines stillen Sprungs.
     - name: Gruppen integration und external
       run: |
         vendor/bin/phpunit --group integration --exclude-group external --fail-on-skipped --display-skipped
         if command -v wkhtmltopdf >/dev/null; then
           vendor/bin/phpunit --group external --fail-on-skipped --display-skipped
         else
-          echo "::notice title=Gruppe external::wkhtmltopdf nicht installiert - 11 Tests des veralteten WkhtmltopdfWriter nicht gelaufen"
+          echo "::notice title=Gruppe external::wkhtmltopdf nicht installiert - 11 Tests des WkhtmltopdfWriter nicht gelaufen"
         fi
 
     - name: Tesseract-Trainingsdaten sichern

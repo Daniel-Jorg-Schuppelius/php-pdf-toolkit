@@ -20,8 +20,8 @@ A PHP 8.2+ library for extracting text from PDF documents and creating PDFs with
 
 - **Multiple PDF Writers** with automatic fallback:
   - `Dompdf` - HTML to PDF conversion (pure PHP, LGPL)
-  - `TCPDF` - Programmatic PDF creation (pure PHP, LGPL); `TcpdfWriter` is deprecated since 0.34.0 and goes with the next major (no direct caller, only reached as registry fallback behind Dompdf)
-  - `wkhtmltopdf` - High-quality HTML rendering via WebKit (external tool); since 0.34.0 always called with `--disable-local-file-access` and, unless `disable_javascript => false` is passed, `--disable-javascript`. Directories the HTML may load images or fonts from are named in the option `allow_local_paths`. `WkhtmltopdfWriter` is deprecated since 0.34.0 and goes with the next major (same reason)
+  - `TCPDF` - Programmatic PDF creation (pure PHP, LGPL)
+  - `wkhtmltopdf` - High-quality HTML rendering via WebKit (external tool); since 0.34.0 always called with `--disable-local-file-access` and, unless `disable_javascript => false` is passed, `--disable-javascript`. Directories the HTML may load images or fonts from are named in the option `allow_local_paths`
 
 - **Automatic Writer Selection** - Uses the first available writer by priority
 - **Multiple Input Formats** - HTML, plain text, or HTML files

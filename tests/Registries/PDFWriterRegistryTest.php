@@ -41,6 +41,23 @@ final class PDFWriterRegistryTest extends BaseTestCase {
         $this->assertGreaterThanOrEqual(3, count($writers));
     }
 
+    /**
+     * Die Registry waehlt je nach Server den ersten verfuegbaren Schreiber
+     * ihrer Liste. Wer PDFs ueber die Registry erzeugt, verlaesst sich auf
+     * jeden davon als Rueckfall - keiner der eingebauten Schreiber ist deshalb
+     * veraltet, solange er in der Liste steht.
+     */
+    public function test_eingebaute_schreiber_sind_nicht_veraltet(): void {
+        $classes = (new \ReflectionClass(PDFWriterRegistry::class))->getProperty('writerClasses')->getValue();
+        $deprecated = array_values(array_filter(
+            $classes,
+            static fn (string $class): bool => str_contains((string) (new \ReflectionClass($class))->getDocComment(), '@deprecated'),
+        ));
+
+        $this->assertCount(3, $classes);
+        $this->assertSame([], $deprecated);
+    }
+
     public function test_writers_are_sorted_by_priority(): void {
         $writers = $this->registry->getWriters();
 

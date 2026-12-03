@@ -34,12 +34,6 @@ use PDFToolkit\Helper\{TempPath, ToolTimeout};
  *
  * Die Pfadauflösung wird vollständig durch das ConfigToolkit erledigt,
  * das automatisch im System-PATH sucht und den Pfad validiert.
- *
- * @deprecated seit 0.34.0, Entfernung mit der nächsten Major (1.0): kein
- *             bekannter Verbraucher ruft den Schreiber direkt (Scan 03.12.2026
- *             K3-13); erreichbar nur über {@see \PDFToolkit\Registries\PDFWriterRegistry}
- *             als Rückfall hinter Dompdf (Priorität 10 vor wkhtmltopdf 30). Die
- *             Registry selbst bleibt.
  */
 final class WkhtmltopdfWriter implements PDFWriterInterface {
     use ErrorLog;
