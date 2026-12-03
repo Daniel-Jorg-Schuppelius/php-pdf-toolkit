@@ -193,15 +193,19 @@ final class PDFOcrHelper {
      * null = System-tessdata.
      */
     private static function dataPath(string $language): ?string {
-        $configured = (string) (Config::getInstance()->getConfig('PDFSettings', 'tesseract_data_path') ?? '');
-        if ($configured !== '' && Folder::exists($configured)) {
+        $usable = TesseractDataHelper::getUsableDataPath($language);
+        if ($usable !== null && Folder::exists($usable)) {
+            return $usable;
+        }
+
+        // Konfiguriertes Verzeichnis wird auch unvollstaendig TESSDATA_PREFIX (wie bisher)
+        $configured = TesseractDataHelper::configuredDataPath();
+        if ($configured !== null && Folder::exists($configured)) {
             TesseractDataHelper::ensureConfigs($configured);
 
             return $configured;
         }
 
-        $usable = TesseractDataHelper::getUsableDataPath($language);
-
-        return $usable !== null && Folder::exists($usable) ? $usable : null;
+        return null;
     }
 }

@@ -255,9 +255,18 @@ If the boxes cannot be read (pdfinfo fails or prints `inf`), nothing is rasteris
 
 Measured on 14.10.2026 on the scanned bank statements of the conversion catalogue: how many booking amounts of the converted statement appear in the text layer, and the CPU time. All four variants (no switch, the former application setting `--deskew --rotate-pages`, the former reader setting `--deskew --clean`, all three) found the same amounts within one or two per document (upright pages). `--deskew --rotate-pages` cost 35 to 70 % more CPU time than no switch, `--clean` another 20 to 50 % on top (six scans, 4 to 8 pages each). The page segmentation mode stays as in v1: `ocrmypdf_psm` (11), 12 for pages that are not A4.
 
-### OCR language data and models (since 0.30.0)
+### OCR language data and models (since 0.30.0, download rules since 0.34.0)
 
-`TesseractDataHelper` downloads the official `tessdata` files for the codes in `SUPPORTED_LANGUAGES` into `data/tesseract/` on demand. A model that is not on that list - typically a fine-tuned one such as `deu_finetuned.traineddata` - is accepted as soon as its file lies in `data/tesseract/` (or the configured `tesseract_data_path`); it is never downloaded. The setting `tesseract_models` maps a language code to such a model (`{"deu": "deu_finetuned"}`, type `json`), so callers keep asking for `deu+eng` and `TesseractDataHelper::resolveModels()` swaps the model in everywhere the language reaches Tesseract and in every OCR cache key. See `data/tesseract/README.md`.
+Language data is looked up in the configured data directory (`PDFSettings.tesseract_data_path`), then in `data/tesseract/` of this package (read-only), then in the system `tessdata`. Since 0.34.0 nothing is downloaded into the package directory at run time any more - on a server that directory lies below `vendor/`, is replaced with every update and should not be writable for the runtime user:
+
+- **Provision at deploy time** - `php scripts/install-tessdata.php --path=/var/lib/myapp/tessdata --lang=deu+eng+fra` copies or downloads the files and adds `configs/`. Without `--path` it uses `tesseract_data_path`, otherwise `data/tesseract/` (development, CI).
+- **Fixed source, checked content** - downloads come from one fixed commit of <https://github.com/tesseract-ocr/tessdata> (tag 4.1.0). `data/tesseract/checksums.json` lists size and SHA-256 of every file for the codes in `SUPPORTED_LANGUAGES`; a file that does not match is discarded, a file without an entry is not requested at all.
+- **Run-time download** - only into the configured `tesseract_data_path` and only while `PDFSettings.tesseract_download` is not `false` (default `true`). Recommended on servers: provision, then set it to `false`; a missing language is then reported in the log (`Tesseract-Sprachdaten nicht bereitgestellt`) and the system data is used.
+- **In code** - `TesseractDataHelper::configure(dataPath: ..., download: false)` sets both for the current process and takes precedence over the configuration.
+
+Upgrading from 0.33: installations that relied on the automatic download into `data/tesseract/` must either set `tesseract_data_path` or run `scripts/install-tessdata.php` once after each update; otherwise OCR falls back to the system models (`tesseract-ocr-deu` etc.), which are the smaller `tessdata_fast` models on Debian/Ubuntu.
+
+A model that is not on that list - typically a fine-tuned one such as `deu_finetuned.traineddata` - is accepted as soon as its file lies in `data/tesseract/` (or the configured `tesseract_data_path`); it is never downloaded. The setting `tesseract_models` maps a language code to such a model (`{"deu": "deu_finetuned"}`, type `json`), so callers keep asking for `deu+eng` and `TesseractDataHelper::resolveModels()` swaps the model in everywhere the language reaches Tesseract and in every OCR cache key. See `data/tesseract/README.md`.
 
 ### Temporary Files (since 0.25.0)
 
