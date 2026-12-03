@@ -13,6 +13,10 @@
 //   duerfen nicht mehr vorhanden sein
 // - Objekte, die kein Verweis mehr erreicht (Reste einer unvollstaendigen
 //   Speicherung), werden wie erreichbare durchsucht
+// - E-Rechnung: Eine Rechnungsdatei mit Inhalt ("einvoice") oder die
+//   XMP-Kennzeichnung als E-Rechnung ("einvoice-marking") darf nach dem
+//   Schwaerzen nicht bleiben - die Rechnungsdatei faellt immer heraus
+//   (Entscheidung Daniel 03.12.2026)
 //
 // Aufruf (mutool run):
 //   pdf-redact-verify.js <lib.js> <eingabe> <bericht> <datei>
@@ -68,14 +72,27 @@ for (var t = 0; t < count; t++) {
     if (selection !== null && !selection[t + 1] && hasKey(page, "Thumb")) remnants.push("thumbnail@page:" + (t + 1));
 }
 
+// E-Rechnung: Kennzeichnung im XMP und Rechnungsdateien mit Inhalt
+var xmpInvoice = xmpInvoiceFileName(root);
+if (xmpInvoice !== "") remnants.push("einvoice-marking");
+
 // Objekte, die der Ablauf nicht erreicht hat: Zeichenketten und Stroeme
 // ohne Ruecksicht auf ihre Rolle. Nach einer sauberen Speicherung gibt es
-// keine.
+// keine. Derselbe Ablauf findet Rechnungsdateien, die noch Inhalt tragen.
 var reached = {};
 walkObjects([
     { v: root, c: null, s: null, k: "", pk: "", arr: false },
     { v: trailer.get("Info"), c: trailer, s: "Info", k: "Info", pk: "", arr: false }
-], {}, reached, true);
+], {
+    dict: function (item) {
+        var v = item.v;
+        if (isFilespec(v) && (hasKey(v, "EF") || hasKey(v, "RF")) && isInvoiceFilespec(v, xmpInvoice)) {
+            var id = objectKey(v);
+            remnants.push("einvoice" + (id > 0 ? "@obj:" + id : ""));
+        }
+        return true;
+    }
+}, reached, true);
 
 // Traegt das Objekt selbst den Begriff? Verweise auf andere Objekte werden
 // nicht verfolgt - die haben ihre eigene Nummer.

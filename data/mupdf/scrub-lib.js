@@ -970,6 +970,38 @@ function filespecName(fs) {
     return "";
 }
 
+// Dateiname der Rechnungsdatei laut XMP (DocumentFileName bei Factur-X und
+// ZUGFeRD), kompakt und klein geschrieben; "" ohne diese Kennzeichnung.
+// Ohne regulaeren Ausdruck (MuJS bricht an langen Texten ab).
+function xmpInvoiceFileName(root) {
+    var metadata = root.get("Metadata");
+    if (isMissing(metadata) || !metadata.isStream()) return "";
+    var text;
+    try {
+        text = plainText(metadata.readStream());
+    } catch (e) {
+        return "";
+    }
+    // <fx:DocumentFileName>factur-x.xml</...> oder fx:DocumentFileName="factur-x.xml"
+    var at = text.indexOf("DocumentFileName");
+    if (at < 0) return "";
+    var rest = text.substring(at + 16, at + 16 + 300);
+    var from = 0;
+    while (from < rest.length && " \t\r\n=>\"'".indexOf(rest.charAt(from)) >= 0) from++;
+    var to = from;
+    while (to < rest.length && "<\"'".indexOf(rest.charAt(to)) < 0) to++;
+    return compactText(rest.substring(from, to));
+}
+
+// Ist die Dateiangabe die Rechnungsdatei einer E-Rechnung? Ueblicher Name
+// (EINVOICE_NAMES) oder der Name, den das XMP nennt (xmpInvoiceFileName)
+function isInvoiceFilespec(fs, xmpName) {
+    if (isMissing(fs) || !fs.isDictionary()) return false;
+    var name = compactText(filespecName(fs));
+    if (name === "") return false;
+    return EINVOICE_NAMES[name] === 1 || (xmpName !== "" && name === xmpName);
+}
+
 // Bewertet eine eingebettete Datei: "" = bleibt, "term" = Begriff im Namen,
 // in der Beschreibung oder im Inhalt, "unsearchable" = Inhalt nicht als Text
 // lesbar (PDF, Bild, Archiv) - vorsichtshalber wie ein Treffer.
@@ -1365,9 +1397,22 @@ function removeHiddenLayers(doc, root) {
 // Platzhalter ergaebe dort keinen Sinn, der Eintrag faellt weg
 var DELETE_KEYS = { D: 1, Dest: 1, URI: 1, JS: 1 };
 
+// Fundort einer Zeichenkette fuer den Bericht ("places"); Info, Anmerkungen
+// und Formularfelder raeumt pdf-redact.js schon vor dem Durchlauf
+var STRING_PLACES = { Title: "outline", ActualText: "structure", Alt: "structure", E: "structure", P: "pagelabel", URI: "links", D: "links", Dest: "links", JS: "javascript" };
+
+function stringPlace(key) {
+    return STRING_PLACES.hasOwnProperty(key) ? STRING_PLACES[key] : "other";
+}
+
+function notePlace(stats, place) {
+    if (stats.places) stats.places[place] = true;
+}
+
 // Sucht die Begriffe im ganzen Dokument und - mit o.fix - entfernt sie.
 //   o = { doc, root, trailer, index (pageIndex), selection ({Seite: true} oder null),
 //         fix, judge(filespec) -> "" | "term" | "unsearchable", stats }
+// stats.places (falls vorhanden) sammelt mit o.fix die Fundorte ({ outline: true, ... }).
 // Seiteninhalt, Anmerkungen und Ressourcen zaehlen nur fuer die gewaehlten
 // Seiten; alles am Dokument (Metadaten, Lesezeichen, Namen, Formular,
 // Struktur, Anhaenge) immer. Liefert die Stellen, an denen ein Begriff
@@ -1391,6 +1436,7 @@ function sweepDocument(o) {
                 if (o.fix) {
                     write(applyEdits(buffer, found.props));
                     stats.strings += found.props.length;
+                    notePlace(stats, "structure");
                 } else {
                     hits.push("content-property@" + where);
                 }
@@ -1443,10 +1489,11 @@ function sweepDocument(o) {
             if (!item.arr && DELETE_KEYS[item.k]) item.c.delete(item.s);
             else item.c.put(item.s, mark());
             stats.strings++;
+            notePlace(stats, stringPlace(item.k));
         },
         name: function (item) {
             if (NEEDLES.length === 0 || !textHit(item.v.asName())) return;
-            if (o.fix && !item.arr) { item.c.delete(item.s); stats.strings++; return; }
+            if (o.fix && !item.arr) { item.c.delete(item.s); stats.strings++; notePlace(stats, "links"); return; }
             hits.push("destination" + place(item));
         },
         stream: function (item, role) {
@@ -1466,7 +1513,7 @@ function sweepDocument(o) {
             if (role === "content") {
                 var found = contentHits(buffer, item.v.get("Resources"));
                 if (found.props.length > 0) {
-                    if (o.fix) { item.v.writeStream(applyEdits(buffer, found.props)); stats.strings += found.props.length; }
+                    if (o.fix) { item.v.writeStream(applyEdits(buffer, found.props)); stats.strings += found.props.length; notePlace(stats, "structure"); }
                     else hits.push("content-property@obj:" + id);
                 }
                 if (found.shown > 0) hits.push("content@obj:" + id);
@@ -1475,8 +1522,8 @@ function sweepDocument(o) {
             if (role === "sniff" && !looksLikeText(buffer)) return;
             if (!bytesHit(buffer)) return;
             if (o.fix && !item.arr && item.c !== null && (item.k === "Metadata" || item.k === "JS")) {
-                if (item.k === "Metadata") stats.metadata++;
-                else stats.strings++;
+                if (item.k === "Metadata") { stats.metadata++; notePlace(stats, "xmp"); }
+                else { stats.strings++; notePlace(stats, "javascript"); }
                 item.c.delete(item.s);
                 return;
             }

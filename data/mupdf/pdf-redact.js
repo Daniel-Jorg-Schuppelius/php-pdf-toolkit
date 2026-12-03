@@ -40,6 +40,16 @@
 // - jede uebrige Zeichenkette mit Treffer (Lesezeichen, Strukturbaum mit
 //   ActualText/Alt, Ebenennamen, Seitenbeschriftungen ...) wird durch "***"
 //   ersetzt; Ziele und Skripte fallen weg.
+// Der Bericht nennt unter "places", wo der Begriff ausserhalb des
+// Seiteninhalts stand (info, xmp, outline, annotations, form, ...).
+//
+// E-Rechnung (ZUGFeRD, Factur-X, XRechnung): Wird ueberhaupt etwas
+// geschwaerzt (ein Rechteck oder ein Treffer im Dokument), faellt die
+// eingebettete Rechnungsdatei IMMER heraus, auch ohne Treffer darin, samt
+// Verweisen und der XMP-Kennzeichnung (Entscheidung Daniel 03.12.2026): Sie
+// traegt Betraege, Namen und Konten in eigener Schreibweise ("1234.56" statt
+// "1.234,56"), die keine Suche sicher findet.
+//
 // Bleibt der Begriff an einer Stelle, die sich nicht entfernen laesst (Text
 // im Seiteninhalt ausserhalb der Rechtecke, unbekannter Strom), lehnt das
 // Skript ab - es entsteht keine Ausgabe.
@@ -120,8 +130,12 @@ if (isMissing(root)) fail("PDF ohne Root");
 
 var report = {
     rects: total, terms: NEEDLES.length, layers: 0, attachments: [], eInvoice: false, metadataRemoved: false,
-    info: 0, annotations: 0, fields: 0, names: 0, strings: 0, privateData: 0, thumbnails: 0, rejected: ""
+    info: 0, annotations: 0, fields: 0, names: 0, strings: 0, privateData: 0, thumbnails: 0, places: [], rejected: ""
 };
+
+// Name der Rechnungsdatei laut XMP - vor jeder Bereinigung gelesen, die das
+// XMP entfernen kann
+var XMP_INVOICE = xmpInvoiceFileName(root);
 
 function reject(message) {
     report.rejected = message;
@@ -158,29 +172,71 @@ function judgeFilespec(fs, forced) {
 
 // Nennen die XMP-Metadaten eine der entfernten Dateien als Rechnungsdatei?
 function xmpNamesRemovedInvoice() {
-    var metadata = root.get("Metadata");
-    if (isMissing(metadata) || !metadata.isStream() || report.attachments.length === 0) return false;
-    var text;
-    try {
-        text = plainText(metadata.readStream());
-    } catch (e) {
-        return false;
-    }
-    // <fx:DocumentFileName>factur-x.xml</...> oder fx:DocumentFileName="factur-x.xml";
-    // ohne regulaeren Ausdruck (MuJS bricht an langen Texten ab)
-    var at = text.indexOf("DocumentFileName");
-    if (at < 0) return false;
-    var rest = text.substring(at + 16, at + 16 + 300);
-    var from = 0;
-    while (from < rest.length && " \t\r\n=>\"'".indexOf(rest.charAt(from)) >= 0) from++;
-    var to = from;
-    while (to < rest.length && "<\"'".indexOf(rest.charAt(to)) < 0) to++;
-    var named = compactText(rest.substring(from, to));
-    if (named === "") return false;
+    if (XMP_INVOICE === "") return false;
     for (var a = 0; a < report.attachments.length; a++) {
-        if (report.attachments[a].name.toLowerCase() === named) return true;
+        if (compactText(report.attachments[a].name) === XMP_INVOICE) return true;
     }
     return false;
+}
+
+// E-Rechnung: Wird geschwaerzt, faellt die Rechnungsdatei immer heraus, auch
+// ohne Treffer darin - aus dem Namensbaum, aus /AF an jedem Objekt und als
+// Dateianhang-Anmerkung (Entscheidung Daniel 03.12.2026). Grund "einvoice".
+function removeInvoiceFiles(pageKeys) {
+    function drop(fs) {
+        if (!isInvoiceFilespec(fs, XMP_INVOICE)) return false;
+        var id = objectKey(fs);
+        var name = filespecName(fs);
+        var known = id > 0 && judged[id] !== undefined && judged[id] !== "";
+        for (var a = 0; !known && a < report.attachments.length; a++) {
+            if (report.attachments[a].name === name) known = true;
+        }
+        if (!known) report.attachments.push({ name: name, reason: "einvoice" });
+        if (id > 0) judged[id] = judged[id] || "einvoice";
+        report.eInvoice = true;
+        if (hasKey(fs, "EF")) fs.delete("EF");
+        if (hasKey(fs, "RF")) fs.delete("RF");
+        return true;
+    }
+    var names = root.get("Names");
+    if (!isMissing(names) && names.isDictionary()) {
+        filterNameTree(doc, names, "EmbeddedFiles", function (entry) { return drop(entry.value); });
+        var empty = true;
+        eachEntry(names, function () { empty = false; });
+        if (empty) root.delete("Names");
+    }
+    walkObjects([{ v: root, c: null, s: null, k: "", pk: "", arr: false }], {
+        dict: function (item) {
+            var v = item.v;
+            if (hasKey(v, "AF")) {
+                var af = v.get("AF");
+                var list = [];
+                if (af.isArray()) for (var i = 0; i < af.length; i++) list.push(af.get(i));
+                else list.push(af);
+                var kept = doc.newArray();
+                for (var k = 0; k < list.length; k++) if (!drop(list[k])) kept.push(list[k]);
+                if (kept.length !== list.length) {
+                    if (kept.length === 0) v.delete("AF");
+                    else v.put("AF", kept);
+                }
+            }
+            var annots = pageKeys[objectKey(v)] ? v.get("Annots") : null;
+            if (!isMissing(annots) && annots.isArray()) {
+                var keptAnnots = doc.newArray();
+                for (var n = 0; n < annots.length; n++) {
+                    var annot = annots.get(n);
+                    var attached = !isMissing(annot) && annot.isDictionary() && nameOf(annot.get("Subtype")) === "FileAttachment";
+                    if (attached && drop(annot.get("FS"))) continue;
+                    keptAnnots.push(annot);
+                }
+                if (keptAnnots.length !== annots.length) {
+                    if (keptAnnots.length === 0) v.delete("Annots");
+                    else v.put("Annots", keptAnnots);
+                }
+            }
+            return true;
+        }
+    }, {});
 }
 
 // ------------------------------------------------------------ Formular und Anmerkungen
@@ -380,9 +436,10 @@ for (var p = 0; p < pages.length; p++) {
 
 // ------------------------------------------------------------ Rest des Dokuments
 
-var stats = { strings: 0, metadata: 0, privateData: 0, thumbnails: 0 };
+var stats = { strings: 0, metadata: 0, privateData: 0, thumbnails: 0, places: {} };
+var index = pageIndex(doc);
 var left = sweepDocument({
-    doc: doc, root: root, trailer: trailer, index: pageIndex(doc), selection: selection, fix: true,
+    doc: doc, root: root, trailer: trailer, index: index, selection: selection, fix: true,
     judge: function (fs) { return judgeFilespec(fs, false); }, stats: stats
 });
 report.strings = stats.strings;
@@ -397,10 +454,28 @@ for (var t = 0; t < count; t++) {
     if (hasKey(plain, "PieceInfo")) { plain.delete("PieceInfo"); report.privateData++; }
 }
 
+// Wo stand der Begriff ausserhalb des Seiteninhalts?
+var places = stats.places;
+if (report.info > 0) places.info = true;
+if (report.annotations > 0) places.annotations = true;
+if (report.fields > 0) places.form = true;
+if (report.names > 0) places.names = true;
+for (var at = 0; at < report.attachments.length; at++) {
+    if (report.attachments[at].reason === "term") places.attachments = true;
+}
+report.places = Object.keys(places);
+
+// Geschwaerzt wurde, wenn ein Rechteck da war oder das Dokument einen Treffer
+// trug (auch ein nicht durchsuchbarer Anhang zaehlt) - dann geht eine
+// E-Rechnung immer ihre Rechnungsdatei los
+var redacted = total > 0 || report.places.length > 0 || report.attachments.length > 0;
+if (redacted) removeInvoiceFiles(index.byKey);
+
 // E-Rechnung ohne ihre Rechnungsdatei: Die Kennzeichnung in den XMP-Metadaten
-// (Factur-X/ZUGFeRD, PDF/A-3) darf nicht stehen bleiben
+// (Factur-X/ZUGFeRD, PDF/A-3) darf nicht stehen bleiben - auch nicht, wenn
+// das XMP eine Rechnungsdatei nennt, die es gar nicht gibt
 if (!report.eInvoice && xmpNamesRemovedInvoice()) report.eInvoice = true;
-if (report.eInvoice && hasKey(root, "Metadata")) {
+if ((report.eInvoice || (redacted && XMP_INVOICE !== "")) && hasKey(root, "Metadata")) {
     root.delete("Metadata");
     report.metadataRemoved = true;
 }

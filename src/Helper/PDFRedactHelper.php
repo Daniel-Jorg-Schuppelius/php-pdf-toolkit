@@ -39,7 +39,7 @@ use PDFToolkit\Config\Config;
  * im Bericht von {@see redact()}. {@see findRemnants()} ist der Nachweis: Er
  * durchsucht die gespeicherte Datei als Ganzes.
  *
- * @phpstan-type RedactReport array{rects: int, layers: int, attachments: list<array{name: string, reason: string}>, eInvoice: bool, metadataRemoved: bool, info: int, annotations: int, fields: int, names: int, strings: int, privateData: int, thumbnails: int, rejected: string}
+ * @phpstan-type RedactReport array{rects: int, layers: int, attachments: list<array{name: string, reason: string}>, eInvoice: bool, metadataRemoved: bool, info: int, annotations: int, fields: int, names: int, strings: int, privateData: int, thumbnails: int, places: list<string>, rejected: string}
  */
 final class PDFRedactHelper {
     use ErrorLog;
@@ -119,10 +119,18 @@ final class PDFRedactHelper {
      *    privateData, thumbnails: Zahl des jeweils Entfernten
      *  - attachments: list<array{name: string, reason: string}> entfernte
      *    eingebettete Dateien; reason = term (Begriff im Namen oder Inhalt),
-     *    unsearchable (Inhalt nicht durchsuchbar) oder rewrite (beim
-     *    Neuschreiben einer von MuPDF nicht lesbaren Datei verloren)
-     *  - eInvoice: die Rechnungsdatei einer E-Rechnung (ZUGFeRD, Factur-X)
-     *    wurde entfernt - die Datei ist keine E-Rechnung mehr
+     *    unsearchable (Inhalt nicht durchsuchbar), einvoice (Rechnungsdatei
+     *    einer E-Rechnung, fällt beim Schwärzen immer heraus) oder rewrite
+     *    (beim Neuschreiben einer von MuPDF nicht lesbaren Datei verloren)
+     *  - eInvoice: die Rechnungsdatei einer E-Rechnung (ZUGFeRD, Factur-X,
+     *    XRechnung) wurde entfernt - die Datei ist keine E-Rechnung mehr.
+     *    Wird überhaupt etwas geschwärzt (ein Rechteck oder ein Treffer im
+     *    Dokument), fällt sie immer heraus, auch ohne Treffer darin
+     *    (Entscheidung Daniel 03.12.2026): Beträge und Namen stehen dort in
+     *    eigener Schreibweise, die keine Suche sicher findet
+     *  - places: wo der Begriff außerhalb des Seiteninhalts stand und
+     *    entfernt wurde - info, xmp, outline, annotations, form, names,
+     *    links, javascript, structure, pagelabel, attachments, other
      *  - metadataRemoved: die XMP-Metadaten wurden entfernt
      *  - rejected: Grund einer Ablehnung, sonst ''
      *
@@ -222,7 +230,10 @@ final class PDFRedactHelper {
      * entpackte Ströme (XMP, JavaScript, XFA, Inhaltsströme in der Lesart
      * ihrer Schrift, eingebettete Dateien), dazu was den Begriff tragen kann,
      * ohne durchsuchbar zu sein: nicht lesbare eingebettete Dateien,
-     * ausgeblendete Ebenen, Miniaturen, private Anwendungsdaten. Eine Datei
+     * ausgeblendete Ebenen, Miniaturen, private Anwendungsdaten. Eine
+     * Rechnungsdatei mit Inhalt ("einvoice") und die XMP-Kennzeichnung als
+     * E-Rechnung ("einvoice-marking") zählen ebenfalls - nach dem Schwärzen
+     * darf es beides nicht mehr geben ({@see redact()}). Eine Datei
      * mit Nachträgen (mehr als ein Dateiende) gilt ebenfalls als Rest - alte
      * Fassungen stünden noch darin.
      *
@@ -302,7 +313,7 @@ final class PDFRedactHelper {
     private static function emptyReport(): array {
         return [
             'rects' => 0, 'layers' => 0, 'attachments' => [], 'eInvoice' => false, 'metadataRemoved' => false, 'info' => 0,
-            'annotations' => 0, 'fields' => 0, 'names' => 0, 'strings' => 0, 'privateData' => 0, 'thumbnails' => 0, 'rejected' => '',
+            'annotations' => 0, 'fields' => 0, 'names' => 0, 'strings' => 0, 'privateData' => 0, 'thumbnails' => 0, 'places' => [], 'rejected' => '',
         ];
     }
 
@@ -355,6 +366,11 @@ final class PDFRedactHelper {
         }
         if (is_string($decoded['rejected'] ?? null)) {
             $report['rejected'] = $decoded['rejected'];
+        }
+        foreach (is_array($decoded['places'] ?? null) ? $decoded['places'] : [] as $place) {
+            if (is_string($place) && $place !== '') {
+                $report['places'][] = $place;
+            }
         }
         foreach (is_array($decoded['attachments'] ?? null) ? $decoded['attachments'] : [] as $attachment) {
             if (is_array($attachment) && is_string($attachment['name'] ?? null) && is_string($attachment['reason'] ?? null)) {

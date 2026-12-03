@@ -170,6 +170,59 @@ final class PDFRedactDocumentTest extends BaseTestCase {
         $this->assertSame([], PDFRedactHelper::findRemnants($output, [ScrubProbe::TERM]));
     }
 
+    /**
+     * E-Rechnung, deren Rechnungsdatei den Begriff nicht trägt (Entscheidung
+     * Daniel 03.12.2026): Wird überhaupt etwas geschwärzt, fällt sie trotzdem
+     * heraus - mit Begriff wie bei einer reinen Flächen-Schwärzung. Dort
+     * stünde ein geschwärzter Betrag in eigener Schreibweise ("1234.56").
+     */
+    public function test_einvoice_xml_without_the_term_goes_whenever_something_is_redacted(): void {
+        [$source, $output, $count, $report] = $this->redactProbe(['einvoice-clean']);
+        $this->assertStringContainsString('<rsm:CrossIndustryInvoice><ram:Name>Muster GmbH</ram:Name><ram:LineTotalAmount>1234.56</ram:LineTotalAmount></rsm:CrossIndustryInvoice>', ScrubProbe::expanded($source), 'Die Rechnungsdatei trägt den Begriff nicht');
+
+        $this->assertNotNull($count, 'Schwärzen scheitert: ' . ($report['rejected'] ?? ''));
+        $this->assertSame([['name' => 'factur-x.xml', 'reason' => 'einvoice']], $report['attachments']);
+        $this->assertTrue($report['eInvoice']);
+        $this->assertTrue($report['metadataRemoved']);
+        $this->assertNotContains('attachments', $report['places'], 'Kein Fundort - die Datei fällt wegen der Regel');
+        $this->assertNoInvoiceLeft($output);
+        $this->assertSame([], PDFRedactHelper::findRemnants($output, [ScrubProbe::TERM]));
+
+        // Nur eine Fläche, kein Begriff: ebenso
+        $areaOnly = $this->workDir . '/flaeche.pdf';
+        $areaReport = null;
+        $this->assertSame(1, PDFRedactHelper::redact($source, $areaOnly, [1 => [['x0' => 60.0, 'y0' => 60.0, 'x1' => 300.0, 'y1' => 90.0]]], [], null, $areaReport));
+        $this->assertSame([['name' => 'factur-x.xml', 'reason' => 'einvoice']], $areaReport['attachments']);
+        $this->assertTrue($areaReport['eInvoice']);
+        $this->assertNoInvoiceLeft($areaOnly);
+    }
+
+    /** Ohne Fläche und ohne Treffer wird nichts geschwärzt - die E-Rechnung bleibt eine. */
+    public function test_einvoice_stays_when_nothing_is_redacted(): void {
+        $source = ScrubProbe::build($this->workDir . '/quelle.pdf', ['page-without-term', 'einvoice-clean']);
+        $output = $this->workDir . '/unveraendert.pdf';
+        $report = null;
+
+        $this->assertSame(0, PDFRedactHelper::redact($source, $output, [], [ScrubProbe::TERM], null, $report));
+
+        $this->assertSame([], $report['attachments']);
+        $this->assertFalse($report['eInvoice']);
+        $this->assertSame([], $report['places']);
+        $expanded = ScrubProbe::expanded($output);
+        $this->assertStringContainsString('CrossIndustryInvoice', $expanded);
+        $this->assertStringContainsString('factur-x', $expanded);
+    }
+
+    private function assertNoInvoiceLeft(string $pdf): void {
+        $expanded = ScrubProbe::expanded($pdf);
+        foreach (['factur-x', 'CrossIndustryInvoice', 'Muster GmbH', '1234.56', 'pdfaid', '/EmbeddedFile', '/AF', '/Metadata'] as $marker) {
+            $this->assertStringNotContainsString($marker, $expanded, $marker);
+        }
+        if (PDFAttachmentHelper::isAvailable()) {
+            $this->assertSame([], PDFAttachmentHelper::list($pdf));
+        }
+    }
+
     /** Seitenwahl: Inhalt und Anmerkungen anderer Seiten bleiben, das Dokument (Lesezeichen) wird immer bereinigt. */
     public function test_page_selection_limits_page_content_only(): void {
         [, $output, $count] = $this->redactProbe(['second-page', 'outline'], [1]);
@@ -218,6 +271,7 @@ final class PDFRedactDocumentTest extends BaseTestCase {
         $this->assertSame(0, $report['rects']);
         $this->assertGreaterThan(0, $report['info']);
         $this->assertTrue($report['metadataRemoved']);
+        $this->assertEqualsCanonicalizing(['info', 'outline', 'xmp'], $report['places'], 'Der Bericht nennt die Fundorte');
         $this->assertStringContainsString(ScrubProbe::NEUTRAL, PdfProbe::pageText($output, 1));
     }
 
@@ -275,6 +329,8 @@ final class PDFRedactDocumentTest extends BaseTestCase {
             'Anhang mit Begriff' => [['attachment-flate'], 'attachment-term'],
             'Anhang nicht durchsuchbar' => [['attachment-binary'], 'attachment-unsearchable'],
             'Objekt ohne Verweis' => [['orphan'], 'orphan'],
+            'Rechnungsdatei ohne Treffer' => [['einvoice-clean'], 'einvoice'],
+            'Kennzeichnung als E-Rechnung' => [['einvoice-clean'], 'einvoice-marking'],
         ];
     }
 
@@ -291,9 +347,9 @@ final class PDFRedactDocumentTest extends BaseTestCase {
         $output = $this->workDir . '/nur-seite.pdf';
         $rects = PDFRedactHelper::findText($source, [ScrubProbe::TERM], true);
         // pdf-redact.js nach dem Stand vor der Aenderung: nur Rechtecke, kein
-        // Begriff. Ebenen, Miniaturen und PieceInfo fielen dabei nicht weg -
-        // fuer diese Faelle wird die Quelle selbst geprueft.
-        $untouched = ['layer', 'pieceinfo', 'thumb', 'orphan', 'field', 'inline-actualtext'];
+        // Begriff. Ebenen, Miniaturen, PieceInfo und die Rechnungsdatei fielen
+        // dabei nicht weg - fuer diese Faelle wird die Quelle selbst geprueft.
+        $untouched = ['layer', 'pieceinfo', 'thumb', 'orphan', 'field', 'inline-actualtext', 'einvoice-clean'];
         if (array_intersect($features, $untouched) === []) {
             $this->assertNotNull(PDFRedactHelper::redact($source, $output, $rects));
             $this->assertStringNotContainsString(ScrubProbe::TERM, PdfProbe::pageText($output, 1), 'Der Seitentext ist geschwärzt');

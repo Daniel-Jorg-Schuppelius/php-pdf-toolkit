@@ -25,7 +25,8 @@ namespace Tests\Helper;
  *  inline-actualtext, pagelabel, custom, attachment, attachment-flate,
  *  attachment-clean, attachment-binary, attachment-annot, einvoice, orphan,
  *  unused-form, second-page, page-without-term (die sichtbare Zeile trägt den
- *  Begriff nicht - er steht dann nur an den weiteren Fundorten)
+ *  Begriff nicht - er steht dann nur an den weiteren Fundorten),
+ *  einvoice-clean (E-Rechnung, deren Rechnungsdatei den Begriff nicht trägt)
  */
 final class ScrubProbe {
     public const TERM = 'GEHEIMWORT';
@@ -136,11 +137,11 @@ final class ScrubProbe {
             $infoId = $this->add(sprintf('<< /Title %s /Subject %s /Author (Niemand) /Producer (Probe) >>', self::literal("Titel $term"), self::literal("Betreff $term")));
             $trailer .= " /Info $infoId 0 R";
         }
-        $xmpEinvoice = $has('einvoice')
+        $xmpEinvoice = $has('einvoice') || $has('einvoice-clean')
             ? '<rdf:Description rdf:about="" xmlns:fx="urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#"><fx:DocumentType>INVOICE</fx:DocumentType><fx:DocumentFileName>factur-x.xml</fx:DocumentFileName><fx:Version>1.0</fx:Version><fx:ConformanceLevel>EN 16931</fx:ConformanceLevel></rdf:Description>'
             . '<rdf:Description rdf:about="" xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/"><pdfaid:part>3</pdfaid:part><pdfaid:conformance>B</pdfaid:conformance></rdf:Description>'
             : '';
-        if ($has('xmp') || $has('einvoice')) {
+        if ($has('xmp') || $has('einvoice') || $has('einvoice-clean')) {
             $title = $has('xmp') ? "XMP $term" : 'Rechnung';
             $xmp = '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
                 . '<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title><rdf:Alt><rdf:li xml:lang="x-default">' . $title . '</rdf:li></rdf:Alt></dc:title></rdf:Description>'
@@ -281,6 +282,9 @@ final class ScrubProbe {
         }
         if ($has('einvoice')) {
             $attach('factur-x.xml', "<rsm:CrossIndustryInvoice><ram:IBANID>$term</ram:IBANID></rsm:CrossIndustryInvoice>", '/Subtype /text#2Fxml', 'Factur-X Rechnung');
+        }
+        if ($has('einvoice-clean')) {
+            $attach('factur-x.xml', '<rsm:CrossIndustryInvoice><ram:Name>Muster GmbH</ram:Name><ram:LineTotalAmount>1234.56</ram:LineTotalAmount></rsm:CrossIndustryInvoice>', '/Subtype /text#2Fxml', 'Factur-X Rechnung');
         }
         if ($has('attachment-annot')) {
             $streamId = $this->add($this->stream('/Type /EmbeddedFile', "Notizdatei mit $term\n"));
