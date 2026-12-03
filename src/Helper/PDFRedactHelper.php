@@ -30,6 +30,16 @@ use PDFToolkit\Config\Config;
  * schwarze Fläche das Bild nur, die Daten blieben in der Datei. Deshalb
  * schwärzt {@see redact()} Seiten mit Bildern nur bei einer tauglichen
  * Version und lehnt sonst ab ({@see supportsImages()}).
+ *
+ * Mit Suchbegriffen verschwindet der Begriff aus dem ganzen Dokument, nicht
+ * nur aus dem Seiteninhalt (Scan 03.12.2026 S4-01): Info und XMP,
+ * Lesezeichen, Anmerkungen, Link-Ziele, Formularfelder, Strukturbaum,
+ * Namensbäume und eingebettete Dateien; ausgeblendete Ebenen, Miniaturen und
+ * private Anwendungsdaten fallen immer weg. Was dabei entfernt wurde, steht
+ * im Bericht von {@see redact()}. {@see findRemnants()} ist der Nachweis: Er
+ * durchsucht die gespeicherte Datei als Ganzes.
+ *
+ * @phpstan-type RedactReport array{rects: int, layers: int, attachments: list<array{name: string, reason: string}>, eInvoice: bool, metadataRemoved: bool, info: int, annotations: int, fields: int, names: int, strings: int, privateData: int, thumbnails: int, rejected: string}
  */
 final class PDFRedactHelper {
     use ErrorLog;
@@ -88,12 +98,43 @@ final class PDFRedactHelper {
 
     /**
      * Schwärzt die Rechtecke (Seitenraum der Anzeige, Punkte) und schreibt die
-     * Datei neu.
+     * Datei neu. Inhalte ausgeblendeter Ebenen, Seitenminiaturen und private
+     * Anwendungsdaten (PieceInfo) werden immer entfernt.
+     *
+     * Mit $terms wird der Begriff zusätzlich aus dem ganzen Dokument entfernt
+     * (data/mupdf/pdf-redact.js): Info- und XMP-Metadaten, Anmerkungen und
+     * Formularfelder mit Treffer, Link-Ziele, benannte Ziele, Lesezeichen,
+     * Strukturbaum, eingebettete Dateien mit Treffer. Eine eingebettete Datei,
+     * deren Inhalt sich nicht als Text lesen lässt, zählt vorsichtshalber wie
+     * ein Treffer. Lässt sich der Begriff an einer Stelle nicht entfernen,
+     * entsteht keine Datei; $report['rejected'] nennt den Grund.
+     *
+     * Mit $terms dürfen die Rechtecke fehlen: Der Begriff steht dann nur
+     * außerhalb des Seitentexts (etwa nur in den Dokumenteigenschaften), und
+     * nur das übrige Dokument wird bereinigt. Steht er doch im Seiteninhalt,
+     * wird abgelehnt wie oben.
+     *
+     * $report (nach dem Lauf):
+     *  - rects, layers, info, annotations, fields, names, strings,
+     *    privateData, thumbnails: Zahl des jeweils Entfernten
+     *  - attachments: list<array{name: string, reason: string}> entfernte
+     *    eingebettete Dateien; reason = term (Begriff im Namen oder Inhalt),
+     *    unsearchable (Inhalt nicht durchsuchbar) oder rewrite (beim
+     *    Neuschreiben einer von MuPDF nicht lesbaren Datei verloren)
+     *  - eInvoice: die Rechnungsdatei einer E-Rechnung (ZUGFeRD, Factur-X)
+     *    wurde entfernt - die Datei ist keine E-Rechnung mehr
+     *  - metadataRemoved: die XMP-Metadaten wurden entfernt
+     *  - rejected: Grund einer Ablehnung, sonst ''
      *
      * @param array<int, list<array{x0: float, y0: float, x1: float, y1: float}>> $rects Seite (1-basiert) -> Rechtecke
-     * @return int|null Zahl der geschwärzten Rechtecke, null bei Fehler
+     * @param list<string> $terms Suchbegriffe, die aus dem ganzen Dokument verschwinden sollen
+     * @param list<int>|null $pages Seiten, deren Inhalt und Anmerkungen bereinigt werden; null = alle
+     * @param array<string, mixed>|null $report Bericht des Laufs
+     * @param-out RedactReport $report
+     * @return int|null Zahl der geschwärzten Rechtecke (0 ohne Rechtecke), null bei Fehler
      */
-    public static function redact(string $inputPath, string $outputPath, array $rects): ?int {
+    public static function redact(string $inputPath, string $outputPath, array $rects, array $terms = [], ?array $pages = null, ?array &$report = null): ?int {
+        $report = self::emptyReport();
         if (!PDFHelper::isValidPdf($inputPath)) {
             self::logError('Ungültige PDF-Datei', ['path' => $inputPath]);
             return null;
@@ -118,7 +159,8 @@ final class PDFRedactHelper {
                 $lines[] = implode("\t", [$page, self::number($x0), self::number($y0), self::number($x1), self::number($y1)]);
             }
         }
-        if ($lines === []) {
+        // Ohne Rechteck nur mit Begriff: Dann trägt allein das übrige Dokument ihn
+        if ($lines === [] && self::needles($terms) === []) {
             self::logError('Kein Rechteck zum Schwärzen');
             return null;
         }
@@ -132,25 +174,209 @@ final class PDFRedactHelper {
             return null;
         }
 
-        // Liest mutool die Datei nicht, versucht runScript() es auf einer von
-        // Ghostscript neu geschriebenen Kopie (MuPDF 1.19 und PDFlib-Nachtraege)
-        $count = self::runRedaction($inputPath, $outputPath, $lines);
-        if ($count === null) {
+        $needles = self::needles($terms);
+        if ($terms !== [] && $needles === []) {
+            self::logError('Kein Suchbegriff angegeben');
             return null;
         }
+        foreach ($needles as $needle) {
+            $lines[] = "term\t" . $needle;
+        }
+        if ($pages !== null && $pages !== []) {
+            $lines[] = "pages\t" . implode(',', array_map('intval', $pages));
+        }
 
-        self::logInfo('PDF geschwärzt', ['input' => $inputPath, 'rects' => $count, 'pages' => count($rects)]);
+        // Liest mutool die Datei nicht, versucht runScript() es auf einer von
+        // Ghostscript neu geschriebenen Kopie (MuPDF 1.19 und PDFlib-Nachtraege).
+        // pdfwrite uebernimmt eingebettete Dateien nicht: Was dabei verloren
+        // geht, steht danach im Bericht (reason "rewrite").
+        $before = $needles === [] ? [] : self::attachmentNames($inputPath);
+        $count = self::runRedaction($inputPath, $outputPath, $lines, $report);
+        if ($count === null) {
+            if ($report['rejected'] !== '') {
+                self::logError('Schwärzen abgelehnt', ['reason' => $report['rejected']]);
+            }
+            return null;
+        }
+        if ($before !== []) {
+            $reported = array_map(static fn (array $a): string => $a['name'], $report['attachments']);
+            foreach (array_diff($before, self::attachmentNames($outputPath), $reported) as $lost) {
+                $report['attachments'][] = ['name' => $lost, 'reason' => 'rewrite'];
+                if (in_array(mb_strtolower($lost), self::EINVOICE_ATTACHMENTS, true)) {
+                    $report['eInvoice'] = true;
+                }
+            }
+        }
+
+        self::logInfo('PDF geschwärzt', ['input' => $inputPath, 'rects' => $count, 'pages' => count($rects), 'attachments' => count($report['attachments'])]);
 
         return $count;
     }
 
     /**
-     * @param list<string> $lines Zeilen "Seite<TAB>x0<TAB>y0<TAB>x1<TAB>y1"
+     * Nachweis nach dem Schwärzen: Stellen, an denen ein Suchbegriff in der
+     * gespeicherten Datei noch steht - im Seitentext (pdftotext, wie
+     * {@see findText()}) und im ganzen übrigen Dokument
+     * (data/mupdf/pdf-redact-verify.js): jede Zeichenkette jedes Objekts in
+     * jeder Schreibweise (literal, hex, PDFDocEncoding, UTF-16, UTF-8),
+     * entpackte Ströme (XMP, JavaScript, XFA, Inhaltsströme in der Lesart
+     * ihrer Schrift, eingebettete Dateien), dazu was den Begriff tragen kann,
+     * ohne durchsuchbar zu sein: nicht lesbare eingebettete Dateien,
+     * ausgeblendete Ebenen, Miniaturen, private Anwendungsdaten. Eine Datei
+     * mit Nachträgen (mehr als ein Dateiende) gilt ebenfalls als Rest - alte
+     * Fassungen stünden noch darin.
+     *
+     * Die Einträge nennen Art und Ort ("string/Title@obj:12", "page-text@page:3"),
+     * nie den Begriff. Eine leere Liste heißt: nichts gefunden. null heißt:
+     * die Prüfung konnte nicht laufen - für den Aufrufer wie ein Rest.
+     *
+     * @param list<string> $terms
+     * @param list<int>|null $pages Seiten, deren Inhalt geprüft wird; null = alle
+     * @return list<string>|null
      */
-    private static function runRedaction(string $inputPath, string $outputPath, array $lines): ?int {
+    public static function findRemnants(string $pdfPath, array $terms, ?array $pages = null): ?array {
+        $needles = self::needles($terms);
+        if ($needles === [] || !PDFHelper::isValidPdf($pdfPath) || !self::toolsAvailable()) {
+            self::logError('Nachweis nicht möglich: kein Suchbegriff, keine PDF oder Werkzeuge fehlen', ['path' => $pdfPath]);
+            return null;
+        }
+
+        $remnants = [];
+        foreach (array_keys(self::findText($pdfPath, $terms, false, $pages)) as $page) {
+            $remnants[] = 'page-text@page:' . $page;
+        }
+
+        $raw = File::read($pdfPath);
+        if (preg_match_all('/startxref\s+\d+\s+%%EOF/', $raw) > 1) {
+            $remnants[] = 'revisions';
+        }
+        unset($raw);
+
+        $lines = array_map(static fn (string $needle): string => "term\t" . $needle, $needles);
+        if ($pages !== null && $pages !== []) {
+            $lines[] = "pages\t" . implode(',', array_map('intval', $pages));
+        }
+        $dir = Platform::getTempDirectory() . '/pdfredact_verify_' . bin2hex(random_bytes(8));
+        Folder::create($dir, 0700);
+        try {
+            $dataFile = $dir . '/terms.txt';
+            $reportFile = $dir . '/report.json';
+            File::write($dataFile, implode("\n", $lines) . "\n");
+            // Bewusst nicht ueber runScript(): Dessen zweiter Versuch liefe auf
+            // einer von Ghostscript neu geschriebenen Kopie - geprueft werden
+            // muss aber genau die Datei, die ausgeliefert wird.
+            $command = Config::getInstance()->buildCommand('mutool-pdf-redact', [
+                '[SCRIPT]' => PDFPageHelper::scriptPath('pdf-redact-verify.js'),
+                '[LIB]' => PDFPageHelper::libraryPath(),
+                '[INPUT]' => $pdfPath,
+                '[OUTPUT]' => $reportFile,
+                '[DATA-FILE]' => $dataFile,
+            ]);
+            $output = [];
+            $returnCode = 0;
+            if ($command === null || !Shell::executeShellCommand($command . ' 2>&1', $output, $returnCode, timeout: ToolTimeout::forSize($pdfPath)) || $returnCode !== 0 || !File::exists($reportFile)) {
+                self::logError('Nachweis-Skript fehlgeschlagen', ['returnCode' => $returnCode, 'output' => implode("\n", $output)]);
+                return null;
+            }
+            $decoded = json_decode(File::read($reportFile), true);
+            if (!is_array($decoded) || !is_array($decoded['remnants'] ?? null)) {
+                self::logError('Nachweis-Skript ohne lesbaren Bericht');
+                return null;
+            }
+            foreach ($decoded['remnants'] as $remnant) {
+                $remnants[] = (string) $remnant;
+            }
+        } finally {
+            Folder::delete($dir, true);
+        }
+
+        return $remnants;
+    }
+
+    /** Namen, unter denen ZUGFeRD, Factur-X und XRechnung ihre Rechnungsdatei einbetten (klein geschrieben) */
+    public const EINVOICE_ATTACHMENTS = ['factur-x.xml', 'zugferd-invoice.xml', 'xrechnung.xml'];
+
+    /**
+     * @return RedactReport
+     */
+    private static function emptyReport(): array {
+        return [
+            'rects' => 0, 'layers' => 0, 'attachments' => [], 'eInvoice' => false, 'metadataRemoved' => false, 'info' => 0,
+            'annotations' => 0, 'fields' => 0, 'names' => 0, 'strings' => 0, 'privateData' => 0, 'thumbnails' => 0, 'rejected' => '',
+        ];
+    }
+
+    /**
+     * Suchbegriffe in der Vergleichsform ({@see compact()}), ohne leere und doppelte.
+     *
+     * @param array<array-key, mixed> $terms
+     * @return list<string>
+     */
+    private static function needles(array $terms): array {
+        $needles = [];
+        foreach ($terms as $term) {
+            $needle = self::compact((string) $term);
+            if ($needle !== '') {
+                $needles[$needle] = true;
+            }
+        }
+
+        return array_map('strval', array_keys($needles));
+    }
+
+    /** @return list<string> Namen der eingebetteten Dateien; leer auch, wenn pdfdetach fehlt */
+    private static function attachmentNames(string $pdfPath): array {
+        return PDFAttachmentHelper::isAvailable() ? PDFAttachmentHelper::list($pdfPath) : [];
+    }
+
+    /**
+     * Liest den Bericht von pdf-redact.js; was fehlt oder die falsche Art hat, bleibt bei der Vorgabe.
+     *
+     * @return RedactReport
+     */
+    private static function readReport(string $reportFile): array {
+        $report = self::emptyReport();
+        if (!File::exists($reportFile)) {
+            return $report;
+        }
+        $decoded = json_decode(File::read($reportFile), true);
+        if (!is_array($decoded)) {
+            return $report;
+        }
+        foreach (['rects', 'layers', 'info', 'annotations', 'fields', 'names', 'strings', 'privateData', 'thumbnails'] as $key) {
+            if (is_int($decoded[$key] ?? null)) {
+                $report[$key] = $decoded[$key];
+            }
+        }
+        foreach (['eInvoice', 'metadataRemoved'] as $key) {
+            if (is_bool($decoded[$key] ?? null)) {
+                $report[$key] = $decoded[$key];
+            }
+        }
+        if (is_string($decoded['rejected'] ?? null)) {
+            $report['rejected'] = $decoded['rejected'];
+        }
+        foreach (is_array($decoded['attachments'] ?? null) ? $decoded['attachments'] : [] as $attachment) {
+            if (is_array($attachment) && is_string($attachment['name'] ?? null) && is_string($attachment['reason'] ?? null)) {
+                $report['attachments'][] = ['name' => $attachment['name'], 'reason' => $attachment['reason']];
+            }
+        }
+
+        return $report;
+    }
+
+    /**
+     * @param list<string> $lines Zeilen der Datendatei von pdf-redact.js
+     * @param array<string, mixed> $report
+     * @param-out RedactReport $report
+     */
+    private static function runRedaction(string $inputPath, string $outputPath, array $lines, array &$report = []): ?int {
+        $report = self::emptyReport();
         $dir = Platform::getTempDirectory() . '/pdfredact_' . bin2hex(random_bytes(8));
         Folder::create($dir, 0700);
         $dataFile = $dir . '/rects.txt';
+        $reportFile = $dir . '/report.json';
+        $lines[] = "report\t" . $reportFile;
 
         try {
             File::write($dataFile, implode("\n", $lines) . "\n");
@@ -160,11 +386,20 @@ final class PDFRedactHelper {
                 '[OUTPUT]' => $outputPath,
                 '[DATA-FILE]' => $dataFile,
             ]);
+            $report = self::readReport($reportFile);
         } finally {
             Folder::delete($dir, true);
         }
+        if ($count === null || !File::exists($outputPath)) {
+            if ($report['rejected'] !== '' && File::exists($outputPath)) {
+                File::delete($outputPath);
+            }
+            return null;
+        }
+        $report['rejected'] = '';
 
-        return $count === null || !File::exists($outputPath) ? null : $count;
+        // Das Skript meldet 1 + Zahl der Rechtecke (0 Rechtecke sind mit Begriffen erlaubt)
+        return $count - 1;
     }
 
     /**
