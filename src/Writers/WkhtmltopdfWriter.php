@@ -25,7 +25,12 @@ use PDFToolkit\Helper\{TempPath, ToolTimeout};
  * PDF-Writer basierend auf wkhtmltopdf.
  *
  * Externes Tool für hochqualitative HTML-zu-PDF-Konvertierung.
- * Verwendet WebKit-Rendering, beste CSS/JavaScript-Unterstützung.
+ * Verwendet WebKit-Rendering, beste CSS-Unterstützung.
+ *
+ * Der Aufruf laeuft immer mit --disable-local-file-access und - sofern nicht
+ * ausdruecklich anders verlangt - mit --disable-javascript (Scan 03.12.2026, S4-11).
+ * Optionen: 'allow_local_paths' (Liste von Verzeichnissen, aus denen das HTML
+ * Bilder/Schriften laden darf), 'disable_javascript' (Vorgabe true).
  *
  * Die Pfadauflösung wird vollständig durch das ConfigToolkit erledigt,
  * das automatisch im System-PATH sucht und den Pfad validiert.
@@ -126,7 +131,7 @@ final class WkhtmltopdfWriter implements PDFWriterInterface {
      * Baut den wkhtmltopdf-Befehl zusammen.
      */
     private function buildCommand(string $inputPath, string $outputPath, PDFContent $content, array $options): string {
-        $executable = escapeshellarg($this->getExecutablePath());
+        $executable = escapeshellarg($this->getExecutablePath() ?? 'wkhtmltopdf');
         $args = [];
 
         // Seitengröße
@@ -175,8 +180,18 @@ final class WkhtmltopdfWriter implements PDFWriterInterface {
             $args[] = '--zoom ' . (float) $options['zoom'];
         }
 
-        // JavaScript deaktivieren (optional)
-        if ($options['disable_javascript'] ?? false) {
+        // Das HTML kann aus fremden Dokumenten stammen: keine lokalen Dateien
+        // (file://, <img src="/etc/...">) und kein JavaScript. wkhtmltopdf sperrt
+        // lokale Dateien erst ab 0.12.6 von sich aus; hier steht es fest. Wer Bilder
+        // oder Schriften von der Platte braucht, nennt die Verzeichnisse in
+        // 'allow_local_paths'; JavaScript nur mit 'disable_javascript' => false.
+        $args[] = '--disable-local-file-access';
+        foreach ((array) ($options['allow_local_paths'] ?? []) as $allowed) {
+            if (is_string($allowed) && $allowed !== '') {
+                $args[] = '--allow ' . escapeshellarg($allowed);
+            }
+        }
+        if ($options['disable_javascript'] ?? true) {
             $args[] = '--disable-javascript';
         }
 

@@ -16,6 +16,7 @@ use PDFToolkit\Entities\PDFContent;
 use PDFToolkit\Enums\PDFWriterType;
 use PDFToolkit\Writers\WkhtmltopdfWriter;
 use PHPUnit\Framework\Attributes\Group;
+use ReflectionMethod;
 use Tests\Contracts\BaseTestCase;
 
 final class WkhtmltopdfWriterTest extends BaseTestCase {
@@ -355,5 +356,37 @@ HTML;
         } finally {
             @unlink($outputPath);
         }
+    }
+
+    /**
+     * Scan 03.12.2026, S4-11: HTML aus fremden Dokumenten darf weder lokale Dateien
+     * einbinden noch Skripte ausfuehren. Geprueft am gebauten Befehl - laeuft auch
+     * ohne installiertes wkhtmltopdf.
+     */
+    public function test_command_blocks_local_files_and_javascript_by_default(): void {
+        $command = $this->buildCommand([]);
+
+        $this->assertStringContainsString(' --disable-local-file-access ', $command);
+        $this->assertStringContainsString(' --disable-javascript ', $command);
+        $this->assertStringNotContainsString('--allow ', $command);
+        $this->assertStringNotContainsString('--enable-local-file-access', $command);
+    }
+
+    public function test_command_allows_only_named_local_paths(): void {
+        $command = $this->buildCommand(['allow_local_paths' => ['/srv/briefpapier', "/tmp/o'brien"], 'disable_javascript' => false]);
+
+        $this->assertStringContainsString(' --disable-local-file-access ', $command);
+        $this->assertStringContainsString(' --allow ' . escapeshellarg('/srv/briefpapier') . ' ', $command);
+        $this->assertStringContainsString(' --allow ' . escapeshellarg("/tmp/o'brien") . ' ', $command);
+        $this->assertStringNotContainsString('--disable-javascript', $command);
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function buildCommand(array $options): string {
+        $method = new ReflectionMethod(WkhtmltopdfWriter::class, 'buildCommand');
+
+        return (string) $method->invoke(new WkhtmltopdfWriter, '/tmp/in.html', '/tmp/out.pdf', PDFContent::fromHtml('<p>x</p>'), $options);
     }
 }

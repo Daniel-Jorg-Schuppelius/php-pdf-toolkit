@@ -1,16 +1,27 @@
 # Tesseract Training Data
 
-Place your Tesseract trained data files (`.traineddata`) in this directory.
-`TesseractDataHelper` downloads missing languages here on demand.
+Tesseract trained data files (`.traineddata`) placed in this directory are used
+as they are. Since 0.34.0 nothing is downloaded into this directory at run time:
+on a server it lies below `vendor/`.
 
-## Download
+## Provisioning
 
-Download from: <https://github.com/tesseract-ocr/tessdata>
+```bash
+# into this directory (development, CI)
+php scripts/install-tessdata.php --lang=deu+eng
 
-Common languages:
+# into a data directory of the application (servers); set PDFSettings.tesseract_data_path to it
+php scripts/install-tessdata.php --path=/var/lib/myapp/tessdata --lang=deu+eng+fra
+```
 
-- `eng.traineddata` - English
-- `deu.traineddata` - German
+The files come from one fixed commit of <https://github.com/tesseract-ocr/tessdata>
+(tag 4.1.0). `checksums.json` in this directory lists the commit and, for every
+supported language, size and SHA-256; a download that does not match is discarded,
+a file without an entry is never requested. To move to another tessdata release,
+replace commit and checksums together.
+
+At run time `TesseractDataHelper` only downloads into the configured
+`tesseract_data_path`, and only while `PDFSettings.tesseract_download` is not `false`.
 
 ## Config files (shipped)
 
@@ -48,6 +59,5 @@ reported once and the standard model stays in use.
 
 ## Usage
 
-If you place files here, set the `tesseract_data_path` config option to this directory.
-
-Otherwise, Tesseract will use the system default (`/usr/share/tesseract-ocr/*/tessdata/`).
+Lookup order: the configured `tesseract_data_path`, then this directory (if it holds the
+requested languages), then the system default (`/usr/share/tesseract-ocr/*/tessdata/`).
