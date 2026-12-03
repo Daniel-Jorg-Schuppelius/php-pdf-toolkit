@@ -19,7 +19,8 @@ use PDFToolkit\Config\Config;
 /**
  * PDF bereinigen, bevor sie das Haus verlässt: Formularfelder und
  * Anmerkungen einbrennen (Ghostscript, {@see flatten()}) oder Anmerkungen,
- * Verknüpfungen, Formulare, JavaScript und eingebettete Dateien entfernen
+ * Verknüpfungen, Formulare, JavaScript, eingebettete Dateien, private
+ * Anwendungsdaten, ausgeblendete Ebenen und Lesezeichen entfernen
  * (data/mupdf/pdf-sanitize.js, {@see sanitize()}). Metadaten entfernt
  * {@see PDFMetadataHelper::clear()}.
  */
@@ -34,10 +35,24 @@ final class PDFSanitizeHelper {
     public const REMOVE_FORMS = 'forms';
     /** JavaScript und Aktionen (Names/JavaScript, OpenAction, AA an Dokument, Seiten, Anmerkungen, Feldern) */
     public const REMOVE_JAVASCRIPT = 'javascript';
-    /** Eingebettete Dateien und Dateianhang-Anmerkungen */
+    /** Eingebettete Dateien, wo immer sie hängen: Names/EmbeddedFiles, Dateianhang-Anmerkungen, /AF (E-Rechnung, PDF/A-3), Mappe */
     public const REMOVE_ATTACHMENTS = 'attachments';
+    /** Private Anwendungsdaten (PieceInfo) und Seitenminiaturen (Thumb) - Metadaten, die {@see PDFMetadataHelper::clear()} nicht erreicht */
+    public const REMOVE_PRIVATE_DATA = 'private';
+    /** Inhalte ausgeblendeter Ebenen (Optional Content) samt der Ebenen; sichtbare Ebenen bleiben */
+    public const REMOVE_HIDDEN_LAYERS = 'layers';
+    /** Lesezeichen */
+    public const REMOVE_OUTLINE = 'outline';
 
+    /**
+     * Die fünf Schritte, die es seit ADR-0037 gibt. "Alles" im Sinn der
+     * Aufrufer bleibt diese Liste; die später hinzugekommenen Schritte
+     * ({@see EXTENDED_REMOVALS}) nennt der Aufrufer ausdrücklich.
+     */
     public const REMOVALS = [self::REMOVE_ANNOTATIONS, self::REMOVE_LINKS, self::REMOVE_FORMS, self::REMOVE_JAVASCRIPT, self::REMOVE_ATTACHMENTS];
+
+    /** Schritte seit dem Scan vom 03.12.2026 (S4-02) */
+    public const EXTENDED_REMOVALS = [self::REMOVE_PRIVATE_DATA, self::REMOVE_HIDDEN_LAYERS, self::REMOVE_OUTLINE];
 
     /**
      * Brennt Formularfelder und Anmerkungen in den Seiteninhalt ein
@@ -75,7 +90,7 @@ final class PDFSanitizeHelper {
     /**
      * Entfernt die genannten Bestandteile; der Seiteninhalt bleibt.
      *
-     * @param list<string> $removals Werte aus {@see REMOVALS}
+     * @param list<string> $removals Werte aus {@see REMOVALS} und {@see EXTENDED_REMOVALS}
      * @return int|null Seitenzahl der Datei, null bei Fehler
      */
     public static function sanitize(string $inputPath, string $outputPath, array $removals): ?int {
@@ -85,7 +100,7 @@ final class PDFSanitizeHelper {
         }
         $what = [];
         foreach ($removals as $removal) {
-            if (!in_array($removal, self::REMOVALS, true)) {
+            if (!in_array($removal, self::REMOVALS, true) && !in_array($removal, self::EXTENDED_REMOVALS, true)) {
                 self::logError('Unbekannter Bereinigungsschritt', ['removal' => $removal]);
                 return null;
             }
