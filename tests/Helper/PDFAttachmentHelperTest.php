@@ -76,6 +76,41 @@ final class PDFAttachmentHelperTest extends BaseTestCase {
         $this->assertSame("Neu\n", file_get_contents($this->workDir . '/aus2/Notiz 2026.txt'));
     }
 
+    /**
+     * Ein Anhang je Nummer unter einem Pfad des Aufrufers (seit 0.34.0;
+     * vorher im Core von ckonverter): der eingebettete Name legt keine Datei an.
+     */
+    public function test_extract_one_saves_by_number_under_the_chosen_path(): void {
+        $first = $this->workDir . '/erste.txt';
+        file_put_contents($first, "Erster Anhang\n");
+        $second = $this->workDir . '/zweite.bin';
+        file_put_contents($second, random_bytes(3000));
+        $withFiles = $this->workDir . '/mit-anhang.pdf';
+        $this->assertSame(2, PDFAttachmentHelper::attach($this->source, $withFiles, [
+            ['path' => $first, 'name' => 'Rechnung.txt'],
+            ['path' => $second, 'name' => 'Beleg.bin'],
+        ]));
+        $names = PDFAttachmentHelper::list($withFiles);
+        $out = $this->workDir . '/einzeln';
+        mkdir($out);
+
+        foreach ($names as $index => $name) {
+            $target = $out . '/' . ($index + 1) . '.bin';
+            $this->assertTrue(PDFAttachmentHelper::extractOne($withFiles, $index + 1, $target));
+            $this->assertSame(file_get_contents($name === 'Rechnung.txt' ? $first : $second), file_get_contents($target));
+        }
+        $files = array_values(array_diff(scandir($out) ?: [], ['.', '..']));
+        sort($files);
+        $this->assertSame(['1.bin', '2.bin'], $files, 'Nur die vom Aufrufer gewaehlten Namen');
+    }
+
+    public function test_extract_one_without_such_number_fails_without_file(): void {
+        $target = $this->workDir . '/nichts.bin';
+
+        $this->assertFalse(PDFAttachmentHelper::extractOne($this->source, 1, $target));
+        $this->assertFileDoesNotExist($target);
+    }
+
     public function test_attach_rejects_missing_files_and_names(): void {
         $output = $this->workDir . '/none.pdf';
 

@@ -29,6 +29,9 @@ final class PDFAttachmentHelper {
     /** Längster Anhangsname in Bytes, den die Namensliste trägt */
     public const MAX_NAME_LENGTH = 200;
 
+    /** Katalogschlüssel: pdfdetach -save <Nummer> -o <Datei> ({@see extractOne()}). */
+    public const SAVE_ONE_COMMAND = 'pdfdetach-save';
+
     /**
      * Namen der eingebetteten Dateien in der Reihenfolge der Datei.
      *
@@ -117,6 +120,33 @@ final class PDFAttachmentHelper {
     }
 
     /**
+     * Sichert einen eingebetteten Anhang nach seiner Nummer (1 = erster Eintrag
+     * von {@see list()}) unter $targetPath (`pdfdetach -save <Nummer> -o <Datei>`):
+     * den Ausgabepfad bestimmt der Aufrufer, der eingebettete Name - aus der PDF,
+     * also vom Ersteller der Datei - berührt das Dateisystem nie. Anders als
+     * {@see extractAll()} hängt das nicht an popplers eigenem Schutz gegen
+     * Pfadanteile im Namen.
+     *
+     * @return bool true, wenn die Datei danach unter $targetPath liegt (seit 0.34.0)
+     */
+    public static function extractOne(string $pdfPath, int $number, string $targetPath): bool {
+        $command = Config::getInstance()->buildCommand(self::SAVE_ONE_COMMAND, ['[NUMBER]' => (string) $number, '[OUTPUT-FILE]' => $targetPath, '[PDF-FILE]' => $pdfPath]);
+        if ($command === null) {
+            self::logError(self::SAVE_ONE_COMMAND . ' ist nicht konfiguriert');
+            return false;
+        }
+
+        $output = [];
+        $returnCode = 0;
+        if (!Shell::executeShellCommand($command . ' 2>&1', $output, $returnCode, timeout: ToolTimeout::forSize($pdfPath)) || $returnCode !== 0) {
+            self::logError("pdfdetach für Anhang {$number} fehlgeschlagen (Exit {$returnCode}): " . implode(' ', array_slice($output, -3)));
+            return false;
+        }
+
+        return File::exists($targetPath);
+    }
+
+    /**
      * Bettet Dateien ein; ein Anhang gleichen Namens wird ersetzt, andere bleiben.
      *
      * @param list<array{path: string, name: string, mime?: string, description?: string}> $files
@@ -174,11 +204,12 @@ final class PDFAttachmentHelper {
         return $count;
     }
 
-    /** pdfdetach konfiguriert und vorhanden? */
+    /** pdfdetach konfiguriert und vorhanden (Auflisten und Herauslösen, seit 0.34.0 auch je Nummer)? */
     public static function isAvailable(): bool {
         $config = Config::getInstance();
 
-        return $config->isExecutableAvailable('pdfdetach-list') && $config->isExecutableAvailable('pdfdetach-saveall');
+        return $config->isExecutableAvailable('pdfdetach-list') && $config->isExecutableAvailable('pdfdetach-saveall')
+            && $config->isExecutableAvailable(self::SAVE_ONE_COMMAND);
     }
 
     /** mutool für das Einbetten konfiguriert und vorhanden? */

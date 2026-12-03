@@ -18,6 +18,7 @@ use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Config\Config;
 use PDFToolkit\Entities\{PageBoxes, PageSize};
 use PDFToolkit\Enums\PaperFormat;
+use Throwable;
 
 /**
  * Helper-Klasse für PDF-Operationen.
@@ -27,6 +28,12 @@ final class PDFHelper {
 
     /** Letzte Seite für `pdfinfo -l`, wenn der Bereich bis zum Ende reicht: pdfinfo kürzt sie auf die Seitenzahl. */
     private const PDFINFO_LAST_PAGE = 2147483647;
+
+    /** Katalogschlüssel: pdftotext -raw ({@see contentOrderText()}). */
+    public const CONTENT_ORDER_COMMAND = 'pdftotext-content-order';
+
+    /** Katalogschlüssel: mutool trace <pdf> <seite> ({@see hasInvisibleTextOverImage()}). */
+    public const TRACE_PAGE_COMMAND = 'mutool-trace-page';
 
     /** Cache für hasEmbeddedText() Ergebnisse (filePath:minChars => bool) */
     private static array $embeddedTextCache = [];
@@ -318,6 +325,79 @@ final class PDFHelper {
      */
     public static function isLikelyScanned(string $filePath): bool {
         return self::isValidPdf($filePath) && !self::hasEmbeddedText($filePath);
+    }
+
+    /**
+     * Text in der Reihenfolge des Content-Streams (`pdftotext -raw`), ohne
+     * Nachbau der Zeilen: für Layouts, deren Wasserzeichen oder Spaltensatz
+     * den Layout- und den Standardtext zerreißt. Der Schlüssel `pdftotext-raw`
+     * des Katalogs meint den Standardmodus (ohne `-layout`), nicht `-raw`.
+     *
+     * Die Arbeitsdatei trägt Dokumenttext; sie wird auch nach einem
+     * Fehlschlag gelöscht.
+     *
+     * @return string|null null, wenn die Datei fehlt, pdftotext fehlt oder
+     *                     scheitert oder kein Text herauskommt (seit 0.34.0)
+     */
+    public static function contentOrderText(string $filePath): ?string {
+        if ($filePath === '' || !File::exists($filePath)) {
+            return null;
+        }
+
+        try {
+            $textFile = TempPath::file('pdftotext', 'txt');
+        } catch (Throwable $e) {
+            self::logError('Arbeitsdatei für pdftotext nicht anlegbar: ' . $e->getMessage());
+            return null;
+        }
+
+        try {
+            $command = Config::getInstance()->buildCommand(self::CONTENT_ORDER_COMMAND, ['[PDF-FILE]' => $filePath, '[TEXT-FILE]' => $textFile]);
+            if ($command === null) {
+                self::logDebug(self::CONTENT_ORDER_COMMAND . ' ist nicht konfiguriert');
+                return null;
+            }
+
+            $output = [];
+            $returnCode = 0;
+            if (!Shell::executeShellCommand($command . ' 2>/dev/null', $output, $returnCode, timeout: ToolTimeout::forSize($filePath)) || $returnCode !== 0) {
+                return null;
+            }
+
+            $text = File::read($textFile);
+
+            return trim($text) !== '' ? $text : null;
+        } finally {
+            if (File::exists($textFile)) {
+                File::delete($textFile);
+            }
+        }
+    }
+
+    /**
+     * Unsichtbarer Text über einem Seitenbild - die Bauform jeder
+     * OCR-Textebene (Rendermodus 3 über dem Scan), unabhängig vom Erzeuger.
+     * Ein digitales PDF zeichnet sichtbaren Text (fill_text), auch wenn es ein
+     * Hintergrundbild trägt. Liest die Zeichenoperationen der Seite
+     * (`mutool trace`).
+     *
+     * @return bool false auch, wenn mutool fehlt oder scheitert (seit 0.34.0)
+     */
+    public static function hasInvisibleTextOverImage(string $filePath, int $page = 1): bool {
+        $command = Config::getInstance()->buildCommand(self::TRACE_PAGE_COMMAND, ['[PDF-FILE]' => $filePath, '[PAGE]' => (string) $page]);
+        if ($command === null) {
+            return false;
+        }
+
+        $output = [];
+        $returnCode = 0;
+        if (!Shell::executeShellCommand($command . ' 2>/dev/null', $output, $returnCode, timeout: ToolTimeout::PROBE) || $returnCode !== 0) {
+            return false;
+        }
+        $trace = implode("\n", $output);
+
+        return str_contains($trace, '<fill_image') && str_contains($trace, '<ignore_text')
+            && preg_match('/<(?:fill|stroke|clip|clip_stroke)_text\b/', $trace) !== 1;
     }
 
     /**
