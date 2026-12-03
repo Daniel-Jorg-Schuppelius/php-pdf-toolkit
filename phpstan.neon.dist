@@ -7,3 +7,5 @@ parameters:
     paths:
         - src
     tmpDir: var/phpstan
+    # Veraltete Ausnahmen (ignoreErrors, @phpstan-ignore) fallen auf, statt still liegen zu bleiben
+    reportUnmatchedIgnoredErrors: true
