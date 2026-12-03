@@ -24,6 +24,12 @@ use TCPDF;
  *
  * Programmatische PDF-Erstellung mit reinem PHP.
  * Sehr flexibel, unterstützt komplexe Layouts und Formulare.
+ *
+ * @deprecated seit 0.34.0, Entfernung mit der nächsten Major (1.0): kein
+ *             bekannter Verbraucher ruft den Schreiber direkt (Scan 03.12.2026
+ *             K3-13); erreichbar nur über {@see \PDFToolkit\Registries\PDFWriterRegistry}
+ *             als Rückfall hinter Dompdf (Priorität 10 vor TCPDF 20). Die
+ *             Registry selbst bleibt.
  */
 final class TcpdfWriter implements PDFWriterInterface {
     use ErrorLog;
