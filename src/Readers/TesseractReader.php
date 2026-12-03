@@ -156,6 +156,9 @@ final class TesseractReader implements PDFReaderInterface {
         return $this->isAvailable();
     }
 
+    /**
+     * @param array<string, mixed> $options
+     */
     public function extractText(string $pdfPath, array $options = []): ?string {
         if (!$this->isAvailable()) {
             return null;
@@ -216,6 +219,8 @@ final class TesseractReader implements PDFReaderInterface {
      *
      * Testet jede konfigurierte Sprache separat und wählt das Ergebnis
      * mit der höchsten Qualität basierend auf TextQualityAnalyzer.
+     *
+     * @param array<string, mixed> $options
      */
     private function extractTextWithBestLanguage(string $pdfPath, string $languages, array $options): ?string {
         $languageList = array_map('trim', explode('+', $languages));
@@ -264,6 +269,8 @@ final class TesseractReader implements PDFReaderInterface {
      * Bei aktivierter Qualitätsprüfung wird bei niedrigem Score:
      * - Erst mit einem anderen PSM-Modus versucht (PSM-Fallback)
      * - Dann mit höherer DPI versucht (Adaptive DPI)
+     *
+     * @param array<string, mixed> $options
      */
     private function extractTextWithLanguage(string $pdfPath, string $language, array $options = []): ?string {
         $psm = $options['psm'] ?? $this->defaultPsm;

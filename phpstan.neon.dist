@@ -3,7 +3,7 @@ includes:
     - vendor/dschuppelius/php-common-toolkit/phpstan-rules.neon
 
 parameters:
-    level: 5
+    level: 6
     paths:
         - src
     tmpDir: var/phpstan

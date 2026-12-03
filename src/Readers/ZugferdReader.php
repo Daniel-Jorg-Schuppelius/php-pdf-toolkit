@@ -210,6 +210,8 @@ final class ZugferdReader {
 
     /**
      * Listet Attachments mit pdfdetach (poppler-utils).
+     *
+     * @return list<string>
      */
     private function listAttachmentsWithPdfdetach(string $pdfPath): array {
         $command = $this->config->buildCommand('pdfdetach-list', [
@@ -240,6 +242,8 @@ final class ZugferdReader {
 
     /**
      * Listet Attachments mit pdftk.
+     *
+     * @return list<string>
      */
     private function listAttachmentsWithPdftk(string $pdfPath): array {
         $command = $this->config->buildCommand('pdftk-dump', [

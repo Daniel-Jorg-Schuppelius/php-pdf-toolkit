@@ -152,7 +152,7 @@ final class Config extends ConfigAbstract {
      * Statische Methode um ein Executable zu holen.
      *
      * @param string $name Name des Executables
-     * @return array|null Die Executable-Konfiguration oder null
+     * @return array<string, mixed>|null Die Executable-Konfiguration oder null
      */
     public static function getExecutable(string $name): ?array {
         $instance = self::getInstance();
@@ -234,6 +234,10 @@ final class Config extends ConfigAbstract {
 
     /**
      * Hilfsmethode um Executable-Instanzen zu laden.
+     *
+     * @template T of object
+     * @param class-string<T> $class
+     * @return array<string, T>
      */
     private function loadExecutableInstances(string $section, string $class): array {
         $raw = $this->configLoader->get($section, null, []);

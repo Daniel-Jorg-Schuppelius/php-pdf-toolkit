@@ -158,7 +158,7 @@ final class PDFWriterRegistry {
      *
      * @param PDFContent $content Der zu konvertierende Inhalt
      * @param string $outputPath Absoluter Pfad für die Ausgabedatei
-     * @param array $options Optionale Konfiguration
+     * @param array<string, mixed> $options Optionale Konfiguration
      * @param PDFWriterType|null $preferredWriter Bevorzugter Writer-Typ
      * @return bool true wenn erfolgreich
      */
@@ -209,7 +209,7 @@ final class PDFWriterRegistry {
      * Erstellt eine PDF und gibt den Inhalt als String zurück.
      *
      * @param PDFContent $content Der zu konvertierende Inhalt
-     * @param array $options Optionale Konfiguration
+     * @param array<string, mixed> $options Optionale Konfiguration
      * @param PDFWriterType|null $preferredWriter Bevorzugter Writer-Typ
      * @return string|null PDF-Inhalt als String oder null bei Fehler
      */
@@ -243,6 +243,8 @@ final class PDFWriterRegistry {
 
     /**
      * Schnelle Methode: HTML zu PDF.
+     *
+     * @param array<string, mixed> $options
      */
     public function htmlToPdf(string $html, string $outputPath, array $options = []): bool {
         $content = PDFContent::fromHtml($html, $options['metadata'] ?? []);
@@ -251,6 +253,8 @@ final class PDFWriterRegistry {
 
     /**
      * Schnelle Methode: Text zu PDF.
+     *
+     * @param array<string, mixed> $options
      */
     public function textToPdf(string $text, string $outputPath, array $options = []): bool {
         $content = PDFContent::fromText($text, $options['metadata'] ?? []);
@@ -262,7 +266,7 @@ final class PDFWriterRegistry {
      *
      * @param string $htmlFilePath Absoluter Pfad zur HTML-Eingabedatei
      * @param string $outputPath Absoluter Pfad für die PDF-Ausgabedatei
-     * @param array $options Optionale Konfiguration:
+     * @param array<string, mixed> $options Optionale Konfiguration:
      *        - metadata: Array mit PDF-Metadaten (title, author, subject)
      * @return bool true wenn erfolgreich
      * @throws InvalidArgumentException Wenn die HTML-Datei nicht existiert
@@ -284,6 +288,8 @@ final class PDFWriterRegistry {
 
     /**
      * Gibt Informationen über alle Writer zurück.
+     *
+     * @return list<array{type: PDFWriterType, name: string, priority: int, available: bool, supportsHtml: bool, supportsText: bool}>
      */
     public function getWriterInfo(): array {
         $info = [];

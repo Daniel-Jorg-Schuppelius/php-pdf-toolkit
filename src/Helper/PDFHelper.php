@@ -35,13 +35,19 @@ final class PDFHelper {
     /** Katalogschlüssel: mutool trace <pdf> <seite> ({@see hasInvisibleTextOverImage()}). */
     public const TRACE_PAGE_COMMAND = 'mutool-trace-page';
 
-    /** Cache für hasEmbeddedText() Ergebnisse (filePath:minChars => bool) */
+    /**
+     * Cache für hasEmbeddedText() Ergebnisse (filePath:minChars => bool)
+     *
+     * @var array<string, bool>
+     */
     private static array $embeddedTextCache = [];
 
     /**
      * Text des zuletzt per hasEmbeddedText() geprüften Dokuments (filePath => string).
      * Nur ein Eintrag: der Cache wuchs sonst in langlebigen Prozessen (Worker,
      * ZIP-Jobs) mit dem vollen Text jedes geprüften Dokuments.
+     *
+     * @var array<string, string>
      */
     private static array $extractedTextCache = [];
 

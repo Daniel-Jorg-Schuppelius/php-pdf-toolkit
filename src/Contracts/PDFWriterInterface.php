@@ -63,7 +63,7 @@ interface PDFWriterInterface {
      *
      * @param PDFContent $content Der zu konvertierende Inhalt
      * @param string $outputPath Absoluter Pfad für die Ausgabedatei
-     * @param array $options Optionale Konfiguration (z.B. Seitengröße, Ränder)
+     * @param array<string, mixed> $options Optionale Konfiguration (z.B. Seitengröße, Ränder)
      * @return bool true wenn erfolgreich, false bei Fehler
      */
     public function createPdf(PDFContent $content, string $outputPath, array $options = []): bool;
@@ -72,7 +72,7 @@ interface PDFWriterInterface {
      * Erstellt eine PDF und gibt den Inhalt als String zurück.
      *
      * @param PDFContent $content Der zu konvertierende Inhalt
-     * @param array $options Optionale Konfiguration
+     * @param array<string, mixed> $options Optionale Konfiguration
      * @return string|null PDF-Inhalt als String oder null bei Fehler
      */
     public function createPdfString(PDFContent $content, array $options = []): ?string;
