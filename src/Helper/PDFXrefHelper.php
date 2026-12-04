@@ -158,7 +158,9 @@ final class PDFXrefHelper {
                 continue;
             }
             if ($char === '/') {
-                preg_match('/\G\/[^' . preg_quote(self::DELIMITERS, '/') . ']*/', $pdf, $name, 0, $pos);
+                if (preg_match('/\G\/[^' . preg_quote(self::DELIMITERS, '/') . ']*/', $pdf, $name, 0, $pos) !== 1) {
+                    throw new RuntimeException("Objekt {$number}: Name bei Byte {$pos} nicht lesbar (" . preg_last_error_msg() . ')');
+                }
                 $pos += strlen($name[0]);
                 if ($name[0] === '/ByteRange') {
                     throw new RuntimeException("Objekt {$number}: Signatur (/ByteRange); eine neue Tabelle bräche sie");

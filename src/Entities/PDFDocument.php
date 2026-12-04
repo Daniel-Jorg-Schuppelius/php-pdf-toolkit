@@ -70,7 +70,9 @@ final readonly class PDFDocument {
         if ($this->text === null) {
             return 0;
         }
-        return count(preg_split('/\r\n|\r|\n/', $this->text));
+        // CRLF, CR und LF je als ein Zeilenende - ohne PCRE, das hier nichts
+        // gewinnt und an seiner Grenze false liefern kann.
+        return count(explode("\n", str_replace(["\r\n", "\r"], "\n", $this->text)));
     }
 
     /**

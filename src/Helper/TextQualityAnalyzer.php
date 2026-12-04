@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace PDFToolkit\Helper;
 
 use ERRORToolkit\Traits\ErrorLog;
+use RuntimeException;
 
 /**
  * Analysiert die Qualität von OCR-extrahiertem Text.
@@ -412,7 +413,7 @@ final class TextQualityAnalyzer {
      */
     private static function calculateWordMatchScore(string $text, string $language): float {
         $textLower = mb_strtolower($text, 'UTF-8');
-        $words = preg_split('/\s+/', $textLower);
+        $words = self::words($textLower);
         $totalWords = count($words);
 
         if ($totalWords === 0) {
@@ -496,10 +497,27 @@ final class TextQualityAnalyzer {
     }
 
     /**
+     * Zerlegt den Text an Leerraum. Scheitert das Muster (preg_split liefert
+     * false, etwa an der PCRE-Grenze), ist das eine Ausnahme statt einer
+     * Bewertung ohne Woerter.
+     *
+     * @return list<string>
+     * @throws RuntimeException
+     */
+    private static function words(string $text): array {
+        $words = preg_split('/\s+/', $text);
+        if ($words === false) {
+            throw new RuntimeException('Textqualitaet: Text nicht in Woerter zerlegbar (' . preg_last_error_msg() . ')');
+        }
+
+        return $words;
+    }
+
+    /**
      * Bewertet die Wortlängen-Verteilung (realistisch vs. Artefakte).
      */
     private static function calculateWordLengthScore(string $text): float {
-        $words = preg_split('/\s+/', $text);
+        $words = self::words($text);
         $wordCount = count($words);
 
         if ($wordCount < 10) {
