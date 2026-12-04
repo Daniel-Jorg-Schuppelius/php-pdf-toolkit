@@ -397,7 +397,7 @@ final class TesseractReader implements PDFReaderInterface {
      * (dawg off), damit das Sprachmodell Ziffernketten (IBAN, Beträge) nicht zu
      * Wörtern "korrigiert"; optional eine Zeichen-Whitelist.
      *
-     * @return string[]
+     * @return list<string>
      */
     public static function recognitionArgs(bool $noDict, string $charWhitelist = ''): array {
         $args = $noDict

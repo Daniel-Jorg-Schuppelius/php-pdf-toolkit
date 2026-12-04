@@ -299,7 +299,10 @@ final class GlyphNameLayer {
     }
 
     /**
-     * @param array<int, array<string, list<array{float, string, float, float}>>> $pages
+     * Zeilenschluessel sind die gerundeten y-Werte als Zeichenkette; PHP macht
+     * ganzzahlige ("12") zu int-Schluesseln, render() liest beide als float.
+     *
+     * @param array<int, array<int|string, list<array{float, string, float, float}>>> $pages
      */
     private static function render(array $pages): string {
         ksort($pages);
