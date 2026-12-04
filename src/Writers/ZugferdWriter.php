@@ -20,7 +20,7 @@ use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Contracts\PDFWriterInterface;
 use PDFToolkit\Entities\PDFContent;
 use PDFToolkit\Enums\PDFWriterType;
-use PDFToolkit\Helper\{PDFAttachmentHelper, PDFOptimizeHelper, PDFXrefHelper, TempPath};
+use PDFToolkit\Helper\{FpdiPageSize, PDFAttachmentHelper, PDFOptimizeHelper, PDFXrefHelper, TempPath};
 use RuntimeException;
 use setasign\Fpdi\PdfParser\PdfParserException;
 use setasign\Fpdi\Tcpdf\Fpdi;
@@ -378,7 +378,7 @@ final class ZugferdWriter implements PDFWriterInterface {
 
         for ($pageNo = 1; $pageNo <= $pageCount; $pageNo++) {
             $templateId = $pdf->importPage($pageNo);
-            $size = $pdf->getTemplateSize($templateId);
+            $size = FpdiPageSize::of($pdf, $templateId, $pageNo);
 
             $pdf->AddPage($size['orientation'], [$size['width'], $size['height']]);
             $pdf->useTemplate($templateId, 0, 0, $size['width'], $size['height']);
