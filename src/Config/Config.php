@@ -20,6 +20,7 @@ use ConfigToolkit\Contracts\Abstracts\ConfigAbstract;
 use ERRORToolkit\Enums\LogType;
 use InvalidArgumentException;
 use ReflectionClass;
+use RuntimeException;
 
 /**
  * Konfigurationsklasse für das PDF-Toolkit.
@@ -77,9 +78,20 @@ final class Config extends ConfigAbstract {
         static::resetInstance();
     }
 
+    /**
+     * Laedt die Konfiguration neu, auf Wunsch zuerst alle JSON-Dateien aus
+     * $configDir.
+     *
+     * @throws RuntimeException wenn glob() das Verzeichnis nicht lesen kann
+     *                          (etwa alle Treffer ausserhalb von open_basedir)
+     */
     public function reload(?string $configDir = null): void {
         if (!empty($configDir) && Folder::exists($configDir)) {
-            $this->configLoader->loadConfigFiles(glob($configDir . '/*.json'), true);
+            $files = glob($configDir . '/*.json');
+            if ($files === false) {
+                throw new RuntimeException("Konfigurationsverzeichnis nicht lesbar: {$configDir}");
+            }
+            $this->configLoader->loadConfigFiles($files, true);
         }
         $this->configLoader->reload();
         $this->commandBuilder = new CommandBuilder($this->configLoader);
