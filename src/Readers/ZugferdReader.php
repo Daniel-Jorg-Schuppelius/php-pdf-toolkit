@@ -192,7 +192,7 @@ final class ZugferdReader {
 
         try {
             // Versuche pdfdetach
-            if ($this->config->buildCommand('pdfdetach-savefile', ['[FILENAME]' => $filename, '[OUTPUT-FILE]' => $tempDir . '/' . self::OUTPUT_NAME, '[PDF-FILE]' => $pdfPath]) !== null) {
+            if ($this->config->buildCommand('pdfdetach-savefile', ['[FILENAME]' => [$filename], '[OUTPUT-FILE]' => $tempDir . '/' . self::OUTPUT_NAME, '[PDF-FILE]' => $pdfPath]) !== null) {
                 return $this->extractWithPdfdetach($pdfPath, $filename, $tempDir);
             }
 
@@ -282,8 +282,9 @@ final class ZugferdReader {
         // keinen Pfad bestimmen ("../x.xml" schrieb sonst neben das Temp-Verzeichnis)
         $outputPath = $tempDir . '/' . self::OUTPUT_NAME;
 
+        // Der Anhangname stammt aus dem Dokument: als Liste, damit er genau ein Argument bleibt
         $command = $this->config->buildCommand('pdfdetach-savefile', [
-            '[FILENAME]' => $filename,
+            '[FILENAME]' => [$filename],
             '[OUTPUT-FILE]' => $outputPath,
             '[PDF-FILE]' => $pdfPath,
         ]);

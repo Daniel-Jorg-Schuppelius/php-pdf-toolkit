@@ -101,7 +101,7 @@ final class TesseractReader implements PDFReaderInterface {
         $this->config = Config::getInstance();
 
         $this->defaultLanguage = $this->config->getConfig('PDFSettings', 'tesseract_lang') ?? 'deu+eng';
-        $this->tessDataPath = $this->config->getConfig('PDFSettings', 'tesseract_data_path') ?? '';
+        $this->tessDataPath = '';
         $this->defaultPsm = (int) ($this->config->getConfig('PDFSettings', 'tesseract_psm') ?? 3);
         $this->defaultDpi = (int) ($this->config->getConfig('PDFSettings', 'pdftoppm_dpi') ?? 300);
         $this->autoSelectBestLanguage = (bool) ($this->config->getConfig('PDFSettings', 'tesseract_auto_select_language') ?? false);
@@ -110,16 +110,18 @@ final class TesseractReader implements PDFReaderInterface {
         $this->denoise = (bool) ($this->config->getConfig('PDFSettings', 'tesseract_denoise') ?? false);
         $this->charWhitelist = trim((string) ($this->config->getConfig('PDFSettings', 'tesseract_char_whitelist') ?? ''));
 
-        // Fallback auf lokales data-Verzeichnis mit automatischem Download
-        if (empty($this->tessDataPath)) {
-            $usablePath = TesseractDataHelper::getUsableDataPath(TesseractDataHelper::resolveModels($this->defaultLanguage));
-            if ($usablePath !== null) {
-                $this->tessDataPath = $usablePath;
-            }
-        } elseif (Folder::exists($this->tessDataPath)) {
-            // Konfiguriertes Verzeichnis (tesseract_data_path) wird TESSDATA_PREFIX:
-            // configs/ muss auch dort liegen, sonst schreibt Tesseract kein PDF/hOCR
-            TesseractDataHelper::ensureConfigs($this->tessDataPath);
+        // Datenverzeichnis: das konfigurierte (tesseract_data_path, dorthin wird bei
+        // Bedarf bereitgestellt) oder das des Pakets, sofern die Sprachen dort liegen
+        $language = TesseractDataHelper::resolveModels($this->defaultLanguage);
+        $usablePath = TesseractDataHelper::getUsableDataPath($language);
+        $configured = TesseractDataHelper::configuredDataPath();
+        if ($usablePath !== null) {
+            $this->tessDataPath = $usablePath;
+        } elseif ($configured !== null && Folder::exists($configured)) {
+            // Konfiguriertes Verzeichnis wird auch unvollstaendig TESSDATA_PREFIX (wie
+            // bisher): configs/ muss dort liegen, sonst schreibt Tesseract kein PDF/hOCR
+            TesseractDataHelper::ensureConfigs($configured);
+            $this->tessDataPath = $configured;
         }
     }
 

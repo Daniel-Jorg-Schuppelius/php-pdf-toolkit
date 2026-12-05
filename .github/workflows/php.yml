@@ -13,6 +13,8 @@ jobs:
   build:
 
     runs-on: ubuntu-latest
+    # Haengender Lauf blockiert sonst bis zur GitHub-Grenze von 6 Stunden
+    timeout-minutes: 30
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,15 +89,20 @@ jobs:
         # ueberspraenge PDFAComplianceHelperTest den Lauf gegen echte Dateien.
         echo "verapdf: $(verapdf --version 2>&1 | head -1)"; echo "pdfcraft-cli: $(pdfcraft-cli --version 2>&1 | head -1)"
 
-    # TesseractDataHelper laedt fehlende Trainingsdaten von github.com/tesseract-ocr/tessdata;
-    # faellt der Download aus (2026-11-08: Zeitueberschreitungen), scheiterten die OCR-Tests.
-    # Der Stand wird nach jedem Lauf unter seinem Inhalts-Hash gesichert, auch wenn Tests scheitern.
+    # Die Sprachdaten kommen vom festen Commit des tessdata-Repos (Pruefsumme je Datei,
+    # data/tesseract/checksums.json) und werden vor den Tests ausdruecklich bereitgestellt;
+    # zur Laufzeit laedt das Toolkit nichts mehr in sein eigenes Verzeichnis. Faellt der
+    # Download aus (2026-11-08: Zeitueberschreitungen), traegt der Cache: Der Stand wird nach
+    # jedem Lauf unter seinem Inhalts-Hash gesichert, auch wenn Tests scheitern.
     - name: Tesseract-Trainingsdaten aus dem Cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: data/tesseract/*.traineddata
         key: tessdata-restore
         restore-keys: tessdata-
+
+    - name: Tesseract-Trainingsdaten bereitstellen
+      run: php scripts/install-tessdata.php --lang=deu+eng
 
     - name: Run test suite
       run: composer run-script test
@@ -136,3 +143,55 @@ jobs:
             tests/Helper/PDFSanitizeHelperTest.php \
             tests/Helper/PDFRedactHelperTest.php
         done
+
+  # Geheimnis-Suche: gitleaks prueft die Commits, die ein Push bzw. Pull Request
+  # neu bringt. Die eigenen define()-Regeln stehen in .gitleaks.toml. Ohne
+  # Vergleichsstand (neuer Zweig, force-push) laeuft die ganze Historie.
+  gitleaks:
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    name: Geheimnis-Suche (gitleaks)
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+
+    # Release-Archiv statt gitleaks-action: Version und Pruefsumme stehen hier
+    # fest, und kein Fremdcode bekommt den GITHUB_TOKEN zu sehen.
+    - name: Install gitleaks
+      env:
+        GITLEAKS_VERSION: '8.30.1'
+        GITLEAKS_SHA256: '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb'
+      run: |
+        archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+        mkdir -p "$RUNNER_TEMP/gitleaks"
+        curl -sSfL -o "$RUNNER_TEMP/$archive" \
+          "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+        echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+        tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/gitleaks" gitleaks
+        echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
+
+    # Funde erscheinen nur geschwaerzt (--redact) im Log.
+    - name: Scan new commits
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        PUSH_BEFORE: ${{ github.event.before }}
+        PR_BASE: ${{ github.event.pull_request.base.sha }}
+        PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      run: |
+        range=""
+        if [ "$EVENT_NAME" = "pull_request" ]; then
+          range="${PR_BASE}..${PR_HEAD}"
+        elif [ "$EVENT_NAME" = "push" ] && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+          range="${PUSH_BEFORE}..${GITHUB_SHA}"
+        fi
+        if [ -n "$range" ]; then
+          echo "Pruefe die neuen Commits ${range}"
+          gitleaks git --redact --no-banner --verbose --log-opts="$range" .
+        else
+          echo "Kein Vergleichsstand - pruefe die ganze Historie"
+          gitleaks git --redact --no-banner --verbose .
+        fi

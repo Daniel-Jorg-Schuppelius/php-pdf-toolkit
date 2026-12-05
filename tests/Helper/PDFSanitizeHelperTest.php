@@ -86,6 +86,72 @@ final class PDFSanitizeHelperTest extends BaseTestCase {
         $this->assertStringContainsString('/Annots', PdfProbe::object($output, 'pages/1'));
     }
 
+    /**
+     * Scan 03.12.2026 S4-02: Die Rechnungsdatei einer E-Rechnung hängt
+     * zusätzlich an Root/AF. Ohne Einbrennen blieb sie darüber in der Datei -
+     * pdfdetach meldete "0 Dateien", der Inhalt stand weiter im Klartext.
+     */
+    public function test_attachments_removal_also_cuts_associated_files(): void {
+        $source = ScrubProbe::build($this->workDir . '/af.pdf', ['attachment', 'attachment-flate', 'attachment-annot', 'einvoice']);
+        $before = ScrubProbe::expanded($source);
+        $this->assertStringContainsString('/AF', $before);
+        $this->assertStringContainsString('<iban>', $before);
+
+        $output = $this->workDir . '/ohne-af.pdf';
+        $this->assertSame(1, PDFSanitizeHelper::sanitize($source, $output, [PDFSanitizeHelper::REMOVE_ATTACHMENTS]));
+
+        $after = ScrubProbe::expanded($output);
+        foreach (['/AF', '/EmbeddedFile', '/EF', '<iban>', 'CrossIndustryInvoice', 'Notizdatei', '/FileAttachment'] as $marker) {
+            $this->assertStringNotContainsString($marker, $after, $marker);
+        }
+        if (PDFAttachmentHelper::isAvailable()) {
+            $this->assertSame([], PDFAttachmentHelper::list($output));
+        }
+        $this->assertStringContainsString(ScrubProbe::NEUTRAL, PdfProbe::pageText($output, 1));
+    }
+
+    public function test_private_data_removal_drops_pieceinfo_and_thumbnails(): void {
+        $source = ScrubProbe::build($this->workDir . '/privat.pdf', ['pieceinfo', 'thumb']);
+        $this->assertStringContainsString('/PieceInfo', PdfProbe::object($source, 'pages/1'));
+
+        $output = $this->workDir . '/ohne-privat.pdf';
+        $this->assertSame(1, PDFSanitizeHelper::sanitize($source, $output, [PDFSanitizeHelper::REMOVE_PRIVATE_DATA]));
+
+        $page = PdfProbe::object($output, 'pages/1');
+        $this->assertStringNotContainsString('/PieceInfo', $page);
+        $this->assertStringNotContainsString('/Thumb', $page);
+        $this->assertStringNotContainsString('Entwurf der Anwendung', ScrubProbe::expanded($output));
+    }
+
+    /** Ausgeblendete Ebenen überstanden auch den Lauf mit Einbrennen; sichtbare bleiben. */
+    public function test_hidden_layers_removal_keeps_visible_layers(): void {
+        $source = ScrubProbe::build($this->workDir . '/ebenen.pdf', ['layer', 'layer-xobject', 'layer-visible']);
+        $this->assertStringContainsString('versteckt', ScrubProbe::expanded($source));
+
+        $output = $this->workDir . '/ohne-ebenen.pdf';
+        $this->assertSame(1, PDFSanitizeHelper::sanitize($source, $output, [PDFSanitizeHelper::REMOVE_HIDDEN_LAYERS]));
+
+        $after = ScrubProbe::expanded($output);
+        $this->assertStringNotContainsString('versteckt', $after);
+        $this->assertStringNotContainsString('(Versteckt)', $after);
+        $this->assertStringNotContainsString('(Stempel)', $after);
+        $this->assertStringContainsString('(Sichtbar)', $after);
+        $text = PdfProbe::pageText($output, 1);
+        $this->assertStringContainsString('Ebene sichtbar', $text);
+        $this->assertStringContainsString(ScrubProbe::NEUTRAL, $text);
+    }
+
+    public function test_outline_removal_drops_bookmarks(): void {
+        $source = ScrubProbe::build($this->workDir . '/lesezeichen.pdf', ['outline']);
+        $this->assertStringContainsString('/Outlines', PdfProbe::object($source, 'trailer/Root'));
+
+        $output = $this->workDir . '/ohne-lesezeichen.pdf';
+        $this->assertSame(1, PDFSanitizeHelper::sanitize($source, $output, [PDFSanitizeHelper::REMOVE_OUTLINE]));
+
+        $this->assertStringNotContainsString('/Outlines', PdfProbe::object($output, 'trailer/Root'));
+        $this->assertStringNotContainsString('Buchung', ScrubProbe::expanded($output));
+    }
+
     public function test_sanitize_rejects_unknown_and_empty_removals(): void {
         $output = $this->workDir . '/none.pdf';
 

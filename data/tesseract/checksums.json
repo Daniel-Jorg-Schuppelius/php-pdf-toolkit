@@ -1,0 +1,91 @@
+{
+    "source": "https://github.com/tesseract-ocr/tessdata",
+    "tag": "4.1.0",
+    "commit": "4767ea922bcc460e70b87b1d303ebdfed0897da8",
+    "files": {
+        "ces.traineddata": {
+            "size": 16238266,
+            "sha256": "ce861ed1dc20e74db449c4636d44a83042cd2aeb8cd95c9008293b5d0f79023a"
+        },
+        "dan.traineddata": {
+            "size": 10578171,
+            "sha256": "222fb5ad1ab131f7e8901943d6e3a8e733af30db36c2ef21e4dafbdda1aa39ca"
+        },
+        "deu.traineddata": {
+            "size": 15437534,
+            "sha256": "896b3b4956503ab9daa10285db330881b2d74b70d889b79262cc534b9ec699a4"
+        },
+        "deu_frak.traineddata": {
+            "size": 1978741,
+            "sha256": "a7ae3d0610f9d44d55dd06c2aaea2441df5423af055c29b83bac0427c685108a"
+        },
+        "ell.traineddata": {
+            "size": 7543380,
+            "sha256": "0f6b8b440984fe9158019d722c624f32a62e0f99b21f2247492190a450a81ec2"
+        },
+        "eng.traineddata": {
+            "size": 23466654,
+            "sha256": "daa0c97d651c19fba3b25e81317cd697e9908c8208090c94c3905381c23fc047"
+        },
+        "fin.traineddata": {
+            "size": 21140513,
+            "sha256": "4facea6a34f094af267a002eb12695472c79363b72bac204132b9f6a6df283f1"
+        },
+        "fra.traineddata": {
+            "size": 14213351,
+            "sha256": "eac01c1d72540d6090facb7b2f42dd0a2ee8fc57c5be1b20548ae668e2761913"
+        },
+        "hun.traineddata": {
+            "size": 18051690,
+            "sha256": "b127f98a078bb824f6252d523207d905eaf74f0002c274ebc79f9c9b6c255a70"
+        },
+        "ita.traineddata": {
+            "size": 15951669,
+            "sha256": "4f7476c611312beb8f8e182888da08ea642d9824ae4402cc6235f61ab1406406"
+        },
+        "nld.traineddata": {
+            "size": 23163950,
+            "sha256": "b1f6767f50daf5903802fb970e7b9f64ee1f12be0b2b324dfdf8e8b05771572f"
+        },
+        "nor.traineddata": {
+            "size": 12397893,
+            "sha256": "b859e4de24d2d23900d993d74819d33339255414057b5098dad2819a1894aa22"
+        },
+        "osd.traineddata": {
+            "size": 10562874,
+            "sha256": "e19f2ae860792fdf372cf48d8ce70ae5da3c4052962fe22e9de1f680c374bb0e"
+        },
+        "pol.traineddata": {
+            "size": 19344135,
+            "sha256": "179e91afb3232949288a4e186de44eb0beffb6a295283bebf4af35a36b380b3c"
+        },
+        "por.traineddata": {
+            "size": 15336931,
+            "sha256": "016c6a371bb1e4c48fe521908cf3ba3d751fade0ab846ad5d4086b563f5c528c"
+        },
+        "ron.traineddata": {
+            "size": 11008634,
+            "sha256": "153c82c80718529883a9e79110908024bef62855d9d5a0b7f2590fcb80dee629"
+        },
+        "rus.traineddata": {
+            "size": 19920885,
+            "sha256": "681be2c2bead1bc7bd235df88c44e8e60ae73ae866840c0ad4e3b4c247bd37c2"
+        },
+        "spa.traineddata": {
+            "size": 18256019,
+            "sha256": "0b0fcbb4665189e01ab8019e591f014dd7260460de072543edd4b2cb4ede7c96"
+        },
+        "swe.traineddata": {
+            "size": 13627152,
+            "sha256": "24e2dd15cc0088d211c5f1bd49971e600317f201502deadbc417f0ffd6c9a6f8"
+        },
+        "tur.traineddata": {
+            "size": 18750612,
+            "sha256": "489b9504e80d7184ed1ac9a1976647884ee71149da231ff3c2c1dc15370f2f3d"
+        },
+        "ukr.traineddata": {
+            "size": 12408644,
+            "sha256": "640c9fbda1ac45d1c88741ef01c688c337559c37f563c36e62e7e5f990a60893"
+        }
+    }
+}
