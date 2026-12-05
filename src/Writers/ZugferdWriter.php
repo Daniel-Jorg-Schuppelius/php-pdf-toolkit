@@ -421,10 +421,16 @@ final class ZugferdWriter implements PDFWriterInterface {
         }
 
         $filename = $this->resolveInvoiceFilename($options);
+        [$before, $after] = $this->attachmentsAroundInvoice($options['attachments'] ?? [], $filename);
+        foreach ($before as $attachment) {
+            if (!$this->embedFileInEngine($pdf, $attachment)) {
+                throw new RuntimeException("Anhang {$attachment['name']} ließ sich nicht einbetten");
+            }
+        }
         if (!$this->embedInvoiceInEngine($pdf, $filename, $invoiceXml, $options)) {
             throw new RuntimeException('Rechnungs-XML ließ sich nicht einbetten');
         }
-        foreach ($this->normalizeAttachments($options['attachments'] ?? [], $filename) as $attachment) {
+        foreach ($after as $attachment) {
             if (!$this->embedFileInEngine($pdf, $attachment)) {
                 throw new RuntimeException("Anhang {$attachment['name']} ließ sich nicht einbetten");
             }
@@ -575,11 +581,18 @@ final class ZugferdWriter implements PDFWriterInterface {
         // Der direkte Weg erlaubt zugleich die von ZUGFeRD/Factur-X geforderten
         // Metadaten: MIME text/xml und AFRelationship 'Alternative' (der Shim
         // setzt 'Source').
+        [$before, $after] = $this->attachmentsAroundInvoice($options['attachments'] ?? [], $filename);
+        foreach ($before as $attachment) {
+            if ($engine === null || !$this->embedFileInEngine($engine, $attachment)) {
+                $pdf->EmbedFileFromString($attachment['name'], $attachment['content']);
+            }
+        }
+
         if ($engine === null || !$this->embedInvoiceInEngine($engine, $filename, $xml, $options)) {
             $pdf->EmbedFileFromString($filename, $xml);
         }
 
-        foreach ($this->normalizeAttachments($options['attachments'] ?? [], $filename) as $attachment) {
+        foreach ($after as $attachment) {
             if ($engine === null || !$this->embedFileInEngine($engine, $attachment)) {
                 $pdf->EmbedFileFromString($attachment['name'], $attachment['content']);
             }
@@ -620,6 +633,33 @@ final class ZugferdWriter implements PDFWriterInterface {
         }
 
         return self::INVOICE_FILENAME_FACTURX;
+    }
+
+    /**
+     * Anhänge in Namensreihenfolge, geteilt an der Stelle der Rechnung.
+     *
+     * Der Namensbaum der eingebetteten Dateien verlangt sortierte Schlüssel
+     * (ISO 32000-1, 7.9.6); die Engine schreibt ihn in Einbettungsreihenfolge.
+     * Ein Anhang, dessen Name vor dem der Rechnung liegt, muss deshalb vor ihr
+     * eingebettet werden, sonst meldet qpdf "keys are not sorted".
+     *
+     * @return array{list<array{name: string, content: string, mime: string, relationship: string, description: string}>, list<array{name: string, content: string, mime: string, relationship: string, description: string}>}
+     */
+    private function attachmentsAroundInvoice(mixed $attachments, string $invoiceFilename): array {
+        $sorted = $this->normalizeAttachments($attachments, $invoiceFilename);
+        usort($sorted, static fn (array $a, array $b): int => strcmp($a['name'], $b['name']));
+
+        $before = [];
+        $after = [];
+        foreach ($sorted as $attachment) {
+            if (strcmp($attachment['name'], $invoiceFilename) < 0) {
+                $before[] = $attachment;
+            } else {
+                $after[] = $attachment;
+            }
+        }
+
+        return [$before, $after];
     }
 
     /**
