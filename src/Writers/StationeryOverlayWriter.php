@@ -13,7 +13,7 @@ declare(strict_types=1);
 namespace PDFToolkit\Writers;
 
 use ERRORToolkit\Traits\ErrorLog;
-use PDFToolkit\Helper\TempPath;
+use PDFToolkit\Helper\{FpdiPageSize, TempPath};
 use setasign\Fpdi\Fpdi;
 use Throwable;
 
@@ -163,7 +163,7 @@ final class StationeryOverlayWriter {
             $pageCount = $pdf->setSourceFile($contentPath);
             for ($pageNo = 1; $pageNo <= $pageCount; $pageNo++) {
                 $contentTemplate = $pdf->importPage($pageNo);
-                $size = $pdf->getTemplateSize($contentTemplate);
+                $size = FpdiPageSize::of($pdf, $contentTemplate, $pageNo);
 
                 $pdf->AddPage($size['orientation'], [$size['width'], $size['height']]);
 

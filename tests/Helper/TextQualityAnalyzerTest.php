@@ -13,12 +13,15 @@ declare(strict_types=1);
 namespace Tests\Helper;
 
 use PDFToolkit\Helper\TextQualityAnalyzer;
-use Tests\Contracts\BaseTestCase;
+use RuntimeException;
+use Tests\Contracts\{BaseTestCase, PcreLimitProbe};
 
 /**
  * Tests für TextQualityAnalyzer.
  */
 final class TextQualityAnalyzerTest extends BaseTestCase {
+    use PcreLimitProbe;
+
     public function test_calculate_quality_score_with_german_text(): void {
         $germanText = "Dies ist ein deutscher Text mit Umlauten wie ä, ö, ü und ß. " .
             "Die Gesellschaft hat den Jahresabschluss geprüft und für ordnungsgemäß befunden. " .
@@ -101,5 +104,18 @@ final class TextQualityAnalyzerTest extends BaseTestCase {
         $score = TextQualityAnalyzer::calculateQualityScore('   \n\t  ', 'deu');
 
         $this->assertLessThan(50, $score, "Whitespace-only text should have a low score");
+    }
+
+    /**
+     * Scheitert die Zerlegung in Woerter (preg_split liefert false), ist das
+     * eine Ausnahme mit Meldung - vorher ein TypeError aus count().
+     */
+    public function test_scheiternde_wortzerlegung_ist_eine_klare_ausnahme(): void {
+        foreach (['word-match', 'word-length'] as $case) {
+            $probe = $this->underExhaustedPcreLimit($case);
+
+            $this->assertSame(RuntimeException::class, $probe['class'], "{$case}: " . $probe['message']);
+            $this->assertStringStartsWith('Textqualitaet: Text nicht in Woerter zerlegbar', (string) $probe['message'], $case);
+        }
     }
 }

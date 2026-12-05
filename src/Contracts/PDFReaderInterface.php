@@ -46,7 +46,7 @@ interface PDFReaderInterface {
      * Versucht, Text aus der PDF-Datei zu extrahieren.
      *
      * @param string $pdfPath Absoluter Pfad zur PDF-Datei
-     * @param array $options Optionale Konfiguration (z.B. Sprache für OCR)
+     * @param array<string, mixed> $options Optionale Konfiguration (z.B. Sprache für OCR)
      * @return string|null Extrahierter Text oder null wenn fehlgeschlagen
      */
     public function extractText(string $pdfPath, array $options = []): ?string;

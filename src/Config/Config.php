@@ -20,6 +20,7 @@ use ConfigToolkit\Contracts\Abstracts\ConfigAbstract;
 use ERRORToolkit\Enums\LogType;
 use InvalidArgumentException;
 use ReflectionClass;
+use RuntimeException;
 
 /**
  * Konfigurationsklasse für das PDF-Toolkit.
@@ -77,9 +78,20 @@ final class Config extends ConfigAbstract {
         static::resetInstance();
     }
 
+    /**
+     * Laedt die Konfiguration neu, auf Wunsch zuerst alle JSON-Dateien aus
+     * $configDir.
+     *
+     * @throws RuntimeException wenn glob() das Verzeichnis nicht lesen kann
+     *                          (etwa alle Treffer ausserhalb von open_basedir)
+     */
     public function reload(?string $configDir = null): void {
         if (!empty($configDir) && Folder::exists($configDir)) {
-            $this->configLoader->loadConfigFiles(glob($configDir . '/*.json'), true);
+            $files = glob($configDir . '/*.json');
+            if ($files === false) {
+                throw new RuntimeException("Konfigurationsverzeichnis nicht lesbar: {$configDir}");
+            }
+            $this->configLoader->loadConfigFiles($files, true);
         }
         $this->configLoader->reload();
         $this->commandBuilder = new CommandBuilder($this->configLoader);
@@ -152,7 +164,7 @@ final class Config extends ConfigAbstract {
      * Statische Methode um ein Executable zu holen.
      *
      * @param string $name Name des Executables
-     * @return array|null Die Executable-Konfiguration oder null
+     * @return array<string, mixed>|null Die Executable-Konfiguration oder null
      */
     public static function getExecutable(string $name): ?array {
         $instance = self::getInstance();
@@ -234,6 +246,10 @@ final class Config extends ConfigAbstract {
 
     /**
      * Hilfsmethode um Executable-Instanzen zu laden.
+     *
+     * @template T of object
+     * @param class-string<T> $class
+     * @return array<string, T>
      */
     private function loadExecutableInstances(string $section, string $class): array {
         $raw = $this->configLoader->get($section, null, []);

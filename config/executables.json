@@ -25,6 +25,19 @@
                 "[TEXT-FILE]"
             ]
         },
+        "pdftotext-content-order": {
+            "path": "pdftotext",
+            "required": false,
+            "description": "PDF to Text in content-stream order (-raw) - for layouts whose watermark or column set tears layout and default text apart (PDFHelper::contentOrderText)",
+            "package": "poppler-utils",
+            "arguments": [
+                "-raw",
+                "-enc",
+                "UTF-8",
+                "[PDF-FILE]",
+                "[TEXT-FILE]"
+            ]
+        },
         "mutool-trace": {
             "path": "mutool",
             "required": false,
@@ -37,6 +50,17 @@
                 "-o",
                 "[TRACE-FILE]",
                 "[PDF-FILE]"
+            ]
+        },
+        "mutool-trace-page": {
+            "path": "mutool",
+            "required": false,
+            "description": "MuPDF trace of one page to stdout - drawing operations (PDFHelper::hasInvisibleTextOverImage: invisible OCR text over a page image)",
+            "package": "mupdf-tools",
+            "arguments": [
+                "trace",
+                "[PDF-FILE]",
+                "[PAGE]"
             ]
         },
         "pdftotext-check": {
@@ -191,6 +215,19 @@
                 "-saveall",
                 "-o",
                 "[OUTPUT-DIR]",
+                "[PDF-FILE]"
+            ]
+        },
+        "pdfdetach-save": {
+            "path": "pdfdetach",
+            "required": false,
+            "description": "PDF Attachment Extractor - save one file by its number under a path chosen by the caller; the embedded name never touches the file system (PDFAttachmentHelper::extractOne)",
+            "package": "poppler-utils",
+            "arguments": [
+                "-save",
+                "[NUMBER]",
+                "-o",
+                "[OUTPUT-FILE]",
                 "[PDF-FILE]"
             ]
         },

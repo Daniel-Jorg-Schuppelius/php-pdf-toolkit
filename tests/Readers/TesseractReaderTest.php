@@ -12,7 +12,9 @@ declare(strict_types=1);
 
 namespace Tests\Readers;
 
+use InvalidArgumentException;
 use PDFToolkit\Readers\TesseractReader;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Contracts\BaseTestCase;
 
 /**
@@ -88,6 +90,39 @@ class TesseractReaderTest extends BaseTestCase {
             $text = $this->reader->extractTextFromImage($imagePath, ['qualityCheck' => false]);
             // Ohne tesseract null, mit tesseract: leeres Bild -> kein Text -> null.
             $this->assertNull($text);
+        } finally {
+            @unlink($imagePath);
+        }
+    }
+
+    /** @return array<string, array{0: array<string, mixed>, 1: string}> */
+    public static function nonIntegerOptions(): array {
+        return [
+            'dpi als Gleitkommazahl' => [['dpi' => 300.0], 'Option dpi: ganze Zahl erwartet, float gegeben'],
+            'dpi als Zeichenkette' => [['dpi' => '300'], 'Option dpi: ganze Zahl erwartet, string gegeben'],
+            'psm als Zeichenkette' => [['psm' => '6'], 'Option psm: ganze Zahl erwartet, string gegeben'],
+        ];
+    }
+
+    /**
+     * dpi und psm gehen als ganze Zahl an pdftoppm/tesseract. Ein anderer Typ
+     * scheiterte vorher erst tief im Lesen an einem TypeError (strict_types);
+     * jetzt eine Ausnahme mit dem Namen der Option, bevor ein Werkzeug laeuft.
+     *
+     * @param array<string, mixed> $options
+     */
+    #[DataProvider('nonIntegerOptions')]
+    public function test_nicht_ganzzahlige_option_ist_eine_klare_ausnahme(array $options, string $message): void {
+        if (!$this->reader->isAvailable() || !function_exists('imagecreatetruecolor')) {
+            $this->markTestSkipped('tesseract oder GD nicht verfuegbar');
+        }
+
+        $imagePath = $this->createTextImage('');
+        try {
+            $this->expectException(InvalidArgumentException::class);
+            $this->expectExceptionMessage($message);
+
+            $this->reader->extractTextFromImage($imagePath, ['qualityCheck' => false] + $options);
         } finally {
             @unlink($imagePath);
         }

@@ -27,6 +27,9 @@ final readonly class PDFContent {
     public const TYPE_TEXT = 'text';
     public const TYPE_FILE = 'file';
 
+    /**
+     * @param array<string, mixed> $metadata
+     */
     private function __construct(
         /** Der Inhalt (HTML, Text oder Dateipfad) */
         public string $content,
@@ -38,6 +41,8 @@ final readonly class PDFContent {
 
     /**
      * Erstellt Content aus HTML.
+     *
+     * @param array<string, mixed> $metadata
      */
     public static function fromHtml(string $html, array $metadata = []): self {
         return new self($html, self::TYPE_HTML, $metadata);
@@ -45,6 +50,8 @@ final readonly class PDFContent {
 
     /**
      * Erstellt Content aus reinem Text.
+     *
+     * @param array<string, mixed> $metadata
      */
     public static function fromText(string $text, array $metadata = []): self {
         return new self($text, self::TYPE_TEXT, $metadata);
@@ -52,6 +59,8 @@ final readonly class PDFContent {
 
     /**
      * Erstellt Content aus einer HTML-Datei.
+     *
+     * @param array<string, mixed> $metadata
      */
     public static function fromFile(string $filePath, array $metadata = []): self {
         if (!File::exists($filePath)) {
@@ -66,7 +75,7 @@ final readonly class PDFContent {
      * Nutzt das CommonToolkit Document für strukturierte HTML-Erstellung.
      *
      * @param Document $document Das HTML-Document-Objekt
-     * @param array $metadata Optionale Metadaten
+     * @param array<string, mixed> $metadata Optionale Metadaten
      */
     public static function fromDocument(Document $document, array $metadata = []): self {
         // Metadaten aus Document extrahieren falls nicht übergeben
@@ -92,7 +101,7 @@ final readonly class PDFContent {
      * ```
      *
      * @param callable(HTMLDocumentBuilder): void $callback Callback der den Builder konfiguriert
-     * @param array $metadata Optionale Metadaten
+     * @param array<string, mixed> $metadata Optionale Metadaten
      */
     public static function fromBuilder(callable $callback, array $metadata = []): self {
         $title = $metadata['title'] ?? null;
@@ -170,6 +179,8 @@ final readonly class PDFContent {
 
     /**
      * Erstellt eine Kopie mit zusätzlichen Metadaten.
+     *
+     * @param array<string, mixed> $metadata
      */
     public function withMetadata(array $metadata): self {
         return new self($this->content, $this->type, array_merge($this->metadata, $metadata));

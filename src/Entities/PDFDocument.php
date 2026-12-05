@@ -23,6 +23,10 @@ use PDFToolkit\Enums\PDFReaderType;
  * und Metadaten.
  */
 final readonly class PDFDocument {
+    /**
+     * @param array<string, mixed> $metadata
+     * @param array<string, array{text: ?string, isScanned: bool}> $alternatives
+     */
     public function __construct(
         /** Der extrahierte Text (null wenn Extraktion fehlgeschlagen) */
         public ?string $text,
@@ -66,7 +70,9 @@ final readonly class PDFDocument {
         if ($this->text === null) {
             return 0;
         }
-        return count(preg_split('/\r\n|\r|\n/', $this->text));
+        // CRLF, CR und LF je als ein Zeilenende - ohne PCRE, das hier nichts
+        // gewinnt und an seiner Grenze false liefern kann.
+        return count(explode("\n", str_replace(["\r\n", "\r"], "\n", $this->text)));
     }
 
     /**
@@ -85,6 +91,8 @@ final readonly class PDFDocument {
 
     /**
      * Erstellt eine neue Instanz mit zusätzlichen Metadaten.
+     *
+     * @param array<string, mixed> $additionalMetadata
      */
     public function withMetadata(array $additionalMetadata): self {
         return new self(
@@ -267,6 +275,8 @@ CSS;
 
     /**
      * Erstellt eine neue Instanz mit zusätzlichen alternativen Ergebnissen.
+     *
+     * @param array<string, array{text: ?string, isScanned: bool}> $additionalAlternatives
      */
     public function withAlternatives(array $additionalAlternatives): self {
         return new self(

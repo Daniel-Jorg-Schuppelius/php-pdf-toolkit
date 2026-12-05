@@ -52,6 +52,9 @@ final class DompdfWriter implements PDFWriterInterface {
         return $this->isAvailable();
     }
 
+    /**
+     * @param array<string, mixed> $options
+     */
     public function createPdf(PDFContent $content, string $outputPath, array $options = []): bool {
         $pdfString = $this->createPdfString($content, $options);
 
@@ -74,6 +77,9 @@ final class DompdfWriter implements PDFWriterInterface {
         return true;
     }
 
+    /**
+     * @param array<string, mixed> $options
+     */
     public function createPdfString(PDFContent $content, array $options = []): ?string {
         if (!$this->isAvailable()) {
             $this->logError('Dompdf is not available');
@@ -107,6 +113,8 @@ final class DompdfWriter implements PDFWriterInterface {
 
     /**
      * Erstellt eine konfigurierte Dompdf-Instanz.
+     *
+     * @param array<string, mixed> $options
      */
     private function createDompdfInstance(array $options): Dompdf {
         $dompdfOptions = new Options;

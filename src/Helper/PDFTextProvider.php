@@ -435,7 +435,7 @@ final class PDFTextProvider {
      *
      * @param PDFReaderType $reader Der bevorzugte Reader
      * @param bool $exclusive Wenn true, NUR diesen Reader verwenden (kein Fallback)
-     * @param array $options Zusätzliche Optionen (z.B. 'language' für OCR-Reader)
+     * @param array<string, mixed> $options Zusätzliche Optionen (z.B. 'language' für OCR-Reader)
      */
     public function textByReader(PDFReaderType $reader, bool $exclusive = false, array $options = []): ?string {
         $key = 'reader:' . $reader->value . ($exclusive ? ':exclusive' : '');
@@ -476,6 +476,8 @@ final class PDFTextProvider {
      * Gibt das PDFDocument für bestimmte Optionen zurück.
      *
      * Für Zugriff auf Metadaten, Reader-Typ, Alternativen etc.
+     *
+     * @param array<string, mixed> $options
      */
     public function document(array $options = []): PDFDocument {
         $key = $this->buildCacheKey($options);
@@ -619,6 +621,8 @@ final class PDFTextProvider {
 
     /**
      * Extrahiert Text mit den gegebenen Optionen oder gibt gecachten Text zurück.
+     *
+     * @param array<string, mixed> $options
      */
     private function getCachedOrExtract(PDFTextVariant|string $cacheKey, array $options): ?string {
         $key = $cacheKey instanceof PDFTextVariant ? $cacheKey->value : $cacheKey;
@@ -651,6 +655,8 @@ final class PDFTextProvider {
 
     /**
      * Baut einen eindeutigen Cache-Key aus den Optionen.
+     *
+     * @param array<string, mixed> $options
      */
     private function buildCacheKey(array $options): string {
         $parts = ['doc'];

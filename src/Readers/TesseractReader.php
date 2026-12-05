@@ -15,6 +15,7 @@ namespace PDFToolkit\Readers;
 use CommonToolkit\Helper\FileSystem\{File, Folder};
 use CommonToolkit\Helper\Shell;
 use ERRORToolkit\Traits\ErrorLog;
+use InvalidArgumentException;
 use PDFToolkit\Config\Config;
 use PDFToolkit\Contracts\PDFReaderInterface;
 use PDFToolkit\Enums\PDFReaderType;
@@ -156,6 +157,9 @@ final class TesseractReader implements PDFReaderInterface {
         return $this->isAvailable();
     }
 
+    /**
+     * @param array<string, mixed> $options
+     */
     public function extractText(string $pdfPath, array $options = []): ?string {
         if (!$this->isAvailable()) {
             return null;
@@ -216,6 +220,8 @@ final class TesseractReader implements PDFReaderInterface {
      *
      * Testet jede konfigurierte Sprache separat und wählt das Ergebnis
      * mit der höchsten Qualität basierend auf TextQualityAnalyzer.
+     *
+     * @param array<string, mixed> $options
      */
     private function extractTextWithBestLanguage(string $pdfPath, string $languages, array $options): ?string {
         $languageList = array_map('trim', explode('+', $languages));
@@ -264,10 +270,12 @@ final class TesseractReader implements PDFReaderInterface {
      * Bei aktivierter Qualitätsprüfung wird bei niedrigem Score:
      * - Erst mit einem anderen PSM-Modus versucht (PSM-Fallback)
      * - Dann mit höherer DPI versucht (Adaptive DPI)
+     *
+     * @param array<string, mixed> $options
      */
     private function extractTextWithLanguage(string $pdfPath, string $language, array $options = []): ?string {
-        $psm = $options['psm'] ?? $this->defaultPsm;
-        $dpi = $options['dpi'] ?? $this->defaultDpi;
+        $psm = self::intOption($options, 'psm', $this->defaultPsm);
+        $dpi = self::intOption($options, 'dpi', $this->defaultDpi);
         $qualityCheck = $options['qualityCheck'] ?? true;
         $qualityThreshold = (float) ($options['qualityThreshold'] ?? Config::getInstance()->getConfig('PDFSettings', 'quality_threshold') ?? 60.0);
 
@@ -368,11 +376,28 @@ final class TesseractReader implements PDFReaderInterface {
     }
 
     /**
+     * Ganzzahlige Option (psm, dpi) oder ihr Vorgabewert. Ein anderer Typ ist
+     * ein Aufruffehler und wird hier benannt, statt tief im Lesen als TypeError
+     * aufzuschlagen.
+     *
+     * @param array<string, mixed> $options
+     * @throws InvalidArgumentException
+     */
+    private static function intOption(array $options, string $name, int $default): int {
+        $value = $options[$name] ?? $default;
+        if (!is_int($value)) {
+            throw new InvalidArgumentException("Option {$name}: ganze Zahl erwartet, " . get_debug_type($value) . ' gegeben');
+        }
+
+        return $value;
+    }
+
+    /**
      * Tesseract-Zusatzargumente für zahlenlastige Vorlagen: Wörterbuch aus
      * (dawg off), damit das Sprachmodell Ziffernketten (IBAN, Beträge) nicht zu
      * Wörtern "korrigiert"; optional eine Zeichen-Whitelist.
      *
-     * @return string[]
+     * @return list<string>
      */
     public static function recognitionArgs(bool $noDict, string $charWhitelist = ''): array {
         $args = $noDict

@@ -78,6 +78,9 @@ final class OcrMyPDFReader implements PDFReaderInterface {
         return $this->isAvailable();
     }
 
+    /**
+     * @param array<string, mixed> $options
+     */
     public function extractText(string $pdfPath, array $options = []): ?string {
         if (!$this->isAvailable()) {
             return null;

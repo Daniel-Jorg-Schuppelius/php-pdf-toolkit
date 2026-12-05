@@ -598,7 +598,11 @@ final class CipherLayerSolver {
         return [$map, $shares];
     }
 
-    /** Wort über eine (Teil-)Map übersetzen; Ungemapptes -> U+FFFD. */
+    /**
+     * Wort über eine (Teil-)Map übersetzen; Ungemapptes -> U+FFFD.
+     *
+     * @param array<string, string> $map
+     */
     private static function translate(string $word, array $map): string {
         return (string) preg_replace_callback(
             CipherMap::CIPHER_CHAR_RE,

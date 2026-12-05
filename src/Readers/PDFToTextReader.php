@@ -74,6 +74,9 @@ final class PDFToTextReader implements PDFReaderInterface {
         return PDFHelper::isValidPdf($pdfPath);
     }
 
+    /**
+     * @param array<string, mixed> $options
+     */
     public function extractText(string $pdfPath, array $options = []): ?string {
         if (!$this->isAvailable()) {
             return null;

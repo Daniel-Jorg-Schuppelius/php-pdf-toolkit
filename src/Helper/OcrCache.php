@@ -285,7 +285,8 @@ final class OcrCache {
         if (function_exists('posix_geteuid') && Folder::owner($dir, false) !== posix_geteuid()) {
             return false;
         }
-        if ((Folder::permissions($dir, false) & 0077) === 0) {
+        $mode = (int) Folder::permissions($dir, false);
+        if (($mode & 0077) === 0) {
             return true;
         }
         if (!@chmod($dir, 0700)) {
@@ -293,6 +294,6 @@ final class OcrCache {
         }
         clearstatcache(true, $dir);
 
-        return (Folder::permissions($dir, false) & 0077) === 0;
+        return ((int) Folder::permissions($dir, false) & 0077) === 0;
     }
 }

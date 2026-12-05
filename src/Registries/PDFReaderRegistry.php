@@ -237,7 +237,7 @@ final class PDFReaderRegistry {
      * oder wenn die Textqualität unter einem Schwellwert liegt.
      *
      * @param string $pdfPath Pfad zur PDF-Datei
-     * @param array $options Optionen:
+     * @param array<string, mixed> $options Optionen:
      *   - 'language': Sprache für OCR (z.B. 'deu+eng')
      *   - 'forceOcr': OCR erzwingen auch bei Text-PDFs (Standard: false)
      *   - 'qualityCheck': Qualitätsprüfung aktivieren (Standard: Config)
@@ -322,6 +322,8 @@ final class PDFReaderRegistry {
 
     /**
      * Extrahiert Text mit Text-Readern (pdftotext, pdfbox, etc.).
+     *
+     * @param array<string, mixed> $options
      */
     private function extractWithTextReaders(string $pdfPath, array $options): ?PDFDocument {
         foreach ($this->getTextPdfReaders() as $reader) {
@@ -362,6 +364,8 @@ final class PDFReaderRegistry {
      *   wird das Ergebnis sofort zurückgegeben (Performance).
      * - Liegt der Score unter dem Schwellwert, werden weitere Reader getestet
      *   und das beste Ergebnis zurückgegeben.
+     *
+     * @param array<string, mixed> $options
      */
     private function extractWithOcrReaders(string $pdfPath, array $options): ?PDFDocument {
         $qualityCheck = $options['qualityCheck'] ?? $this->getQualityCheckSetting();
@@ -430,7 +434,7 @@ final class PDFReaderRegistry {
      * Wenn pdftk nicht verfügbar ist, wird auf den normalen extractText() Fallback zurückgegriffen.
      *
      * @param string $pdfPath Pfad zur PDF-Datei
-     * @param array $options Optionen (wie bei extractText)
+     * @param array<string, mixed> $options Optionen (wie bei extractText)
      * @throws InvalidArgumentException wenn die Datei nicht existiert
      */
     public function extractWithSelectiveOcr(string $pdfPath, array $options = []): PDFDocument {
@@ -567,7 +571,7 @@ final class PDFReaderRegistry {
      * und der normale Ablauf greift als Fallback.
      *
      * @param string $pdfPath Pfad zur PDF-Datei
-     * @param array $options Optionen (inkl. 'preferredReader')
+     * @param array<string, mixed> $options Optionen (inkl. 'preferredReader')
      * @param bool $textOnly Wenn true, werden OCR-Reader abgelehnt
      * @return PDFDocument|null Ergebnis oder null wenn Fallback nötig
      */
@@ -634,7 +638,7 @@ final class PDFReaderRegistry {
      * Schneller als extractText(), da kein OCR-Fallback versucht wird.
      *
      * @param string $pdfPath Pfad zur PDF-Datei
-     * @param array $options Optionen:
+     * @param array<string, mixed> $options Optionen:
      *   - 'layout': Layout-Modus für pdftotext (Standard: true)
      *              Bei false wird der Text ohne Layout-Formatierung extrahiert,
      *              was für Regex-basierte Transaktions-Extraktion besser geeignet ist.
@@ -674,7 +678,7 @@ final class PDFReaderRegistry {
      * Nützlich um verschiedene OCR-Ergebnisse zu vergleichen.
      *
      * @param string $pdfPath Pfad zur PDF-Datei
-     * @param array $options Optionen (z.B. 'language' => 'deu+eng')
+     * @param array<string, mixed> $options Optionen (z.B. 'language' => 'deu+eng')
      * @param bool $ocrOnly Nur OCR-Reader verwenden (Standard: false)
      * @return PDFDocument Mit allen Ergebnissen in alternatives
      */

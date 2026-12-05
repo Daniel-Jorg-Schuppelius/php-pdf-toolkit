@@ -15,13 +15,15 @@ namespace Tests\Helper;
 use PDFToolkit\Helper\PDFXrefHelper;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
-use Tests\Contracts\BaseTestCase;
+use Tests\Contracts\{BaseTestCase, PcreLimitProbe};
 
 /**
  * Neuaufbau der Querverweistabelle: Objektanfänge nur in Dateireihenfolge,
  * Ströme über /Length übersprungen; alles andere wird abgelehnt.
  */
 final class PDFXrefHelperTest extends BaseTestCase {
+    use PcreLimitProbe;
+
     /** Strominhalt, der wie Objektanfänge aussieht - so liegt eine eingebettete PDF roh im Strom. */
     private const FAKE_OBJECTS = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n2 0 obj\n<< /Type /Pages /Count 9 >>\nendobj\n";
 
@@ -131,6 +133,18 @@ final class PDFXrefHelperTest extends BaseTestCase {
         preg_match('#trailer\n<< /Size (\d+)#', $pdf, $size);
 
         return $body . $this->table(strlen($body), $offsets, (int) $size[1]);
+    }
+
+    /**
+     * Ein Name, den das Muster nicht lesen kann (preg_match scheitert), ist
+     * ein Strukturfehler des Objekts wie die uebrigen - vorher ein TypeError
+     * aus strlen() nach einer Warnung "Undefined array key 0".
+     */
+    public function test_unlesbarer_name_ist_ein_strukturfehler(): void {
+        $probe = $this->underExhaustedPcreLimit('xref-name');
+
+        $this->assertSame(RuntimeException::class, $probe['class'], (string) $probe['message']);
+        $this->assertStringStartsWith('Objekt 1: Name bei Byte 11 nicht lesbar', (string) $probe['message']);
     }
 
     /**

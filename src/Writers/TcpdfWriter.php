@@ -52,6 +52,9 @@ final class TcpdfWriter implements PDFWriterInterface {
         return $this->isAvailable();
     }
 
+    /**
+     * @param array<string, mixed> $options
+     */
     public function createPdf(PDFContent $content, string $outputPath, array $options = []): bool {
         $pdfString = $this->createPdfString($content, $options);
 
@@ -74,6 +77,9 @@ final class TcpdfWriter implements PDFWriterInterface {
         return true;
     }
 
+    /**
+     * @param array<string, mixed> $options
+     */
     public function createPdfString(PDFContent $content, array $options = []): ?string {
         if (!$this->isAvailable()) {
             $this->logError('TCPDF is not available');
@@ -103,6 +109,8 @@ final class TcpdfWriter implements PDFWriterInterface {
 
     /**
      * Erstellt eine konfigurierte TCPDF-Instanz.
+     *
+     * @param array<string, mixed> $options
      */
     private function createTcpdfInstance(PDFContent $content, array $options): TCPDF {
         $orientation = $options['orientation'] ?? 'P';
@@ -147,6 +155,8 @@ final class TcpdfWriter implements PDFWriterInterface {
 
     /**
      * Schreibt Text in das PDF.
+     *
+     * @param array<string, mixed> $options
      */
     private function writeText(TCPDF $pdf, PDFContent $content, array $options): void {
         $text = $content->getAsText();
@@ -155,6 +165,8 @@ final class TcpdfWriter implements PDFWriterInterface {
 
     /**
      * Schreibt HTML in das PDF.
+     *
+     * @param array<string, mixed> $options
      */
     private function writeHtml(TCPDF $pdf, PDFContent $content, array $options): void {
         $html = $content->getAsHtml();

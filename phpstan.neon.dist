@@ -3,7 +3,9 @@ includes:
     - vendor/dschuppelius/php-common-toolkit/phpstan-rules.neon
 
 parameters:
-    level: 5
+    level: 7
     paths:
         - src
     tmpDir: var/phpstan
+    # Veraltete Ausnahmen (ignoreErrors, @phpstan-ignore) fallen auf, statt still liegen zu bleiben
+    reportUnmatchedIgnoredErrors: true

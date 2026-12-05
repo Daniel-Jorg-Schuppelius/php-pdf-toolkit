@@ -38,6 +38,9 @@ use PDFToolkit\Helper\{TempPath, ToolTimeout};
 final class WkhtmltopdfWriter implements PDFWriterInterface {
     use ErrorLog;
 
+    /**
+     * @var array<string, mixed>|null
+     */
     private ?array $executableConfig = null;
 
     public function __construct() {
@@ -68,6 +71,9 @@ final class WkhtmltopdfWriter implements PDFWriterInterface {
         return $this->isAvailable();
     }
 
+    /**
+     * @param array<string, mixed> $options
+     */
     public function createPdf(PDFContent $content, string $outputPath, array $options = []): bool {
         if (!$this->isAvailable()) {
             $this->logError('wkhtmltopdf is not available');
@@ -112,6 +118,9 @@ final class WkhtmltopdfWriter implements PDFWriterInterface {
         }
     }
 
+    /**
+     * @param array<string, mixed> $options
+     */
     public function createPdfString(PDFContent $content, array $options = []): ?string {
         // Temporäre Ausgabedatei, exklusiv angelegt (0600); wkhtmltopdf überschreibt sie
         $tempOutput = TempPath::file('pdf', 'pdf');
@@ -129,6 +138,8 @@ final class WkhtmltopdfWriter implements PDFWriterInterface {
 
     /**
      * Baut den wkhtmltopdf-Befehl zusammen.
+     *
+     * @param array<string, mixed> $options
      */
     private function buildCommand(string $inputPath, string $outputPath, PDFContent $content, array $options): string {
         $executable = escapeshellarg($this->getExecutablePath() ?? 'wkhtmltopdf');

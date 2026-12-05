@@ -20,7 +20,7 @@ use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Contracts\PDFWriterInterface;
 use PDFToolkit\Entities\PDFContent;
 use PDFToolkit\Enums\PDFWriterType;
-use PDFToolkit\Helper\{PDFAttachmentHelper, PDFOptimizeHelper, PDFXrefHelper, TempPath};
+use PDFToolkit\Helper\{FpdiPageSize, PDFAttachmentHelper, PDFOptimizeHelper, PDFXrefHelper, TempPath};
 use RuntimeException;
 use setasign\Fpdi\PdfParser\PdfParserException;
 use setasign\Fpdi\Tcpdf\Fpdi;
@@ -153,6 +153,9 @@ final class ZugferdWriter implements PDFWriterInterface {
         return $this->isAvailable() && $content->getMeta('invoice_xml') !== null;
     }
 
+    /**
+     * @param array<string, mixed> $options
+     */
     public function createPdf(PDFContent $content, string $outputPath, array $options = []): bool {
         $pdfString = $this->createPdfString($content, $options);
 
@@ -191,6 +194,9 @@ final class ZugferdWriter implements PDFWriterInterface {
         return true;
     }
 
+    /**
+     * @param array<string, mixed> $options
+     */
     public function createPdfString(PDFContent $content, array $options = []): ?string {
         if (!$this->isAvailable()) {
             $this->logError('TCPDF is not available for ZUGFeRD');
@@ -313,6 +319,8 @@ final class ZugferdWriter implements PDFWriterInterface {
      * 1. Dompdf rendert HTML zu PDF (bessere CSS-Unterstützung)
      * 2. FPDI importiert das PDF
      * 3. TCPDF fügt XML-Attachment hinzu
+     *
+     * @param array<string, mixed> $options
      */
     private function createWithDompdf(PDFContent $content, string $invoiceXml, array $options): string {
         // Schritt 1: HTML mit Dompdf zu PDF rendern
@@ -339,6 +347,7 @@ final class ZugferdWriter implements PDFWriterInterface {
      * Importiert ein PDF mit FPDI und bettet XML ein.
      *
      * @param bool $annotate Büroklammer-Annotation auf der letzten Seite; nicht beim Übernehmen fremder Seiten
+     * @param array<string, mixed> $options
      */
     private function importAndEmbedXml(string $sourcePdf, ?PDFContent $content, string $invoiceXml, array $options, bool $annotate): string {
         // FPDI mit PDF/A-3 Modus erstellen (7. Parameter = 3 für PDF/A-3)
@@ -369,7 +378,7 @@ final class ZugferdWriter implements PDFWriterInterface {
 
         for ($pageNo = 1; $pageNo <= $pageCount; $pageNo++) {
             $templateId = $pdf->importPage($pageNo);
-            $size = $pdf->getTemplateSize($templateId);
+            $size = FpdiPageSize::of($pdf, $templateId, $pageNo);
 
             $pdf->AddPage($size['orientation'], [$size['width'], $size['height']]);
             $pdf->useTemplate($templateId, 0, 0, $size['width'], $size['height']);
@@ -448,6 +457,8 @@ final class ZugferdWriter implements PDFWriterInterface {
 
     /**
      * Erstellt ZUGFeRD PDF nur mit TCPDF (weniger CSS-Unterstützung).
+     *
+     * @param array<string, mixed> $options
      */
     private function createWithTcpdf(PDFContent $content, string $invoiceXml, array $options): string {
         $pdf = $this->createZugferdPdfInstance($content, $options);
@@ -472,6 +483,8 @@ final class ZugferdWriter implements PDFWriterInterface {
 
     /**
      * Erstellt eine konfigurierte Dompdf-Instanz.
+     *
+     * @param array<string, mixed> $options
      */
     private function createDompdfInstance(array $options): Dompdf {
         $dompdfOptions = new Options;
@@ -494,6 +507,8 @@ final class ZugferdWriter implements PDFWriterInterface {
 
     /**
      * Erstellt ein PDF/A-3 konformes TCPDF für ZUGFeRD.
+     *
+     * @param array<string, mixed> $options
      */
     private function createZugferdPdfInstance(PDFContent $content, array $options): TCPDF {
         $orientation = $options['orientation'] ?? 'P';
@@ -544,6 +559,7 @@ final class ZugferdWriter implements PDFWriterInterface {
      * Bettet die XML-Rechnung und die Option 'attachments' in das PDF ein.
      *
      * @param bool $annotate Büroklammer-Annotation auf der letzten Seite
+     * @param array<string, mixed> $options
      */
     private function embedInvoiceXml(TCPDF|Fpdi $pdf, string $xml, array $options, bool $annotate): void {
         $filename = $this->resolveInvoiceFilename($options);
@@ -595,6 +611,8 @@ final class ZugferdWriter implements PDFWriterInterface {
      * Standard ist der spec-konforme Name 'factur-x.xml' (ZUGFeRD 2.1/2.2 = Factur-X 1.0).
      * Mit der Option 'invoice_filename' kann ein expliziter Name gesetzt werden
      * (z.B. der Legacy-Name 'zugferd-invoice.xml' für ZUGFeRD 2.0).
+     *
+     * @param array<string, mixed> $options
      */
     private function resolveInvoiceFilename(array $options): string {
         if (!empty($options['invoice_filename']) && is_string($options['invoice_filename'])) {
@@ -746,6 +764,8 @@ final class ZugferdWriter implements PDFWriterInterface {
 
     /**
      * Schreibt Text in das PDF.
+     *
+     * @param array<string, mixed> $options
      */
     private function writeText(TCPDF $pdf, PDFContent $content, array $options): void {
         $text = $content->getAsText();
@@ -754,6 +774,8 @@ final class ZugferdWriter implements PDFWriterInterface {
 
     /**
      * Schreibt HTML in das PDF.
+     *
+     * @param array<string, mixed> $options
      */
     private function writeHtml(TCPDF $pdf, PDFContent $content, array $options): void {
         $html = $content->getAsHtml();
