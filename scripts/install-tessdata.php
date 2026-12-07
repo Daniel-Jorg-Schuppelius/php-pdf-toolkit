@@ -24,7 +24,7 @@ declare(strict_types=1);
 use PDFToolkit\Helper\TesseractDataHelper;
 
 $autoload = null;
-foreach ([dirname(__DIR__) . '/vendor/autoload.php', dirname(__DIR__, 4) . '/autoload.php'] as $candidate) {
+foreach ([dirname(__DIR__) . '/vendor/autoload.php', dirname(__DIR__, 3) . '/autoload.php'] as $candidate) {
     if (is_file($candidate)) {
         $autoload = $candidate;
         break;
