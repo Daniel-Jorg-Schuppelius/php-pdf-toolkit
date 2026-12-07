@@ -77,7 +77,9 @@ final class ZugferdReader {
     }
 
     /**
-     * Prüft ob die PDF-Datei eine ZUGFeRD/Factur-X Rechnung enthält.
+     * Prüft ob die PDF-Datei eine ZUGFeRD/Factur-X Rechnung enthält: am
+     * bekannten Dateinamen, sonst am Inhalt einer XML-Anlage - dieselbe Regel
+     * wie {@see extractInvoice()}, damit beide dasselbe erkennen.
      *
      * @param string $pdfPath Pfad zur PDF-Datei
      * @return bool True wenn eine eingebettete Rechnung gefunden wurde
@@ -91,7 +93,8 @@ final class ZugferdReader {
             }
         }
 
-        return false;
+        // Wie extractInvoice(): eine Rechnung unter fremdem Namen zählt am Inhalt
+        return $this->invoiceByContent($pdfPath, $attachments) !== null;
     }
 
     /**
@@ -132,7 +135,21 @@ final class ZugferdReader {
             }
         }
 
-        // Fallback: Suche nach beliebiger XML-Datei
+        $invoice = $this->invoiceByContent($pdfPath, $attachments);
+        if ($invoice === null) {
+            $this->logDebug('No ZUGFeRD/Factur-X XML found in PDF', ['path' => $pdfPath]);
+        }
+
+        return $invoice;
+    }
+
+    /**
+     * Erste XML-Anlage, deren Inhalt nach einer E-Rechnung aussieht.
+     *
+     * @param array<string> $attachments
+     * @return array{filename: string, xml: string}|null
+     */
+    private function invoiceByContent(string $pdfPath, array $attachments): ?array {
         foreach ($attachments as $filename) {
             if (str_ends_with(strtolower($filename), '.xml')) {
                 $xml = $this->extractAttachment($pdfPath, $filename);
@@ -146,7 +163,6 @@ final class ZugferdReader {
             }
         }
 
-        $this->logDebug('No ZUGFeRD/Factur-X XML found in PDF', ['path' => $pdfPath]);
         return null;
     }
 

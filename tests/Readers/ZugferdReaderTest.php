@@ -143,8 +143,31 @@ class ZugferdReaderTest extends BaseTestCase {
             $this->assertNotNull($invoice);
             $this->assertSame('rechnung.xml', $invoice['filename']);
             $this->assertSame($content, $invoice['xml'], 'Die Bytes bleiben, wie sie eingebettet sind');
+            $this->assertTrue($this->reader->isZugferdPdf($pdf), 'Erkennen und Herauslösen folgen derselben Regel');
         } finally {
             @unlink($pdf);
+        }
+    }
+
+    /**
+     * isZugferdPdf() verglich nur Dateinamen, extractInvoice() auch den Inhalt:
+     * wer erst fragte und dann las, übersah die Rechnung unter fremdem Namen.
+     */
+    public function test_rechnung_unter_fremdem_namen_gilt_als_zugferd(): void {
+        if (!$this->reader->isAvailable()) {
+            $this->markTestSkipped('pdfdetach or pdftk not available');
+        }
+        $content = '<rsm:CrossIndustryInvoice xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"/>';
+        $pdf = $this->createPdfWithAttachment('rechnung.xml', $content);
+        $other = $this->createPdfWithAttachment('rechnung.txt', $content);
+
+        try {
+            $this->assertTrue($this->reader->isZugferdPdf($pdf));
+            $this->assertSame($content, trim((string) $this->reader->extractInvoiceXml($pdf)));
+            $this->assertFalse($this->reader->isZugferdPdf($other), 'Nur XML-Anlagen werden am Inhalt geprüft');
+        } finally {
+            @unlink($pdf);
+            @unlink($other);
         }
     }
 
@@ -157,6 +180,7 @@ class ZugferdReaderTest extends BaseTestCase {
 
         try {
             $this->assertNull($this->reader->extractInvoice($pdf));
+            $this->assertFalse($this->reader->isZugferdPdf($pdf));
         } finally {
             @unlink($pdf);
         }
