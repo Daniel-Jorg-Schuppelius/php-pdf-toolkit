@@ -12,7 +12,9 @@ declare(strict_types=1);
 
 namespace Tests\Readers;
 
+use CommonToolkit\Helper\Data\StringHelper;
 use PDFToolkit\Readers\ZugferdReader;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Contracts\BaseTestCase;
 
 /**
@@ -106,6 +108,57 @@ class ZugferdReaderTest extends BaseTestCase {
         } finally {
             @unlink($pdf);
             @unlink($outside);
+        }
+    }
+
+    /** @return array<string, array{string, bool}> */
+    public static function utf16Variants(): array {
+        return [
+            'UTF-16LE mit BOM' => ['UTF-16LE', true],
+            'UTF-16LE ohne BOM' => ['UTF-16LE', false],
+            'UTF-16BE mit BOM' => ['UTF-16BE', true],
+            'UTF-16BE ohne BOM' => ['UTF-16BE', false],
+        ];
+    }
+
+    /**
+     * Eine Rechnungs-XML in UTF-16 unter fremdem Namen: die Inhaltsprüfung
+     * suchte ASCII und fand nichts, die Rechnung galt als PDF ohne XML.
+     */
+    #[DataProvider('utf16Variants')]
+    public function test_rechnung_in_utf16_unter_fremdem_namen_wird_gefunden(string $encoding, bool $bom): void {
+        if (!$this->reader->isAvailable()) {
+            $this->markTestSkipped('pdfdetach or pdftk not available');
+        }
+        $xml = '<?xml version="1.0" encoding="' . ($bom ? 'UTF-16' : $encoding) . '"?>'
+            . '<rsm:CrossIndustryInvoice xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"/>';
+        $content = mb_convert_encoding($xml, $encoding, 'UTF-8');
+        if ($bom) {
+            $content = StringHelper::prependBom($content, $encoding);
+        }
+        $pdf = $this->createPdfWithAttachment('rechnung.xml', $content);
+
+        try {
+            $invoice = $this->reader->extractInvoice($pdf);
+            $this->assertNotNull($invoice);
+            $this->assertSame('rechnung.xml', $invoice['filename']);
+            $this->assertSame($content, $invoice['xml'], 'Die Bytes bleiben, wie sie eingebettet sind');
+        } finally {
+            @unlink($pdf);
+        }
+    }
+
+    public function test_fremde_xml_in_utf16_bleibt_keine_rechnung(): void {
+        if (!$this->reader->isAvailable()) {
+            $this->markTestSkipped('pdfdetach or pdftk not available');
+        }
+        $content = StringHelper::prependBom(mb_convert_encoding('<?xml version="1.0" encoding="UTF-16"?><notiz>Hallo</notiz>', 'UTF-16LE', 'UTF-8'), 'UTF-16LE');
+        $pdf = $this->createPdfWithAttachment('notiz.xml', $content);
+
+        try {
+            $this->assertNull($this->reader->extractInvoice($pdf));
+        } finally {
+            @unlink($pdf);
         }
     }
 

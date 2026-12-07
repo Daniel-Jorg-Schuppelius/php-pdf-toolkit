@@ -383,6 +383,10 @@ final class ZugferdReader {
      * Prüft ob XML-Inhalt nach einer E-Rechnung aussieht.
      */
     private function looksLikeInvoiceXml(string $xml): bool {
+        // UTF-16 und UTF-32 setzen Nullbytes zwischen die Zeichen: ohne sie
+        // stehen die Namen wieder als ASCII da, gleich in welcher Bytefolge
+        $xml = str_replace("\0", '', $xml);
+
         // Schneller Check auf bekannte Namespaces/Root-Elemente
         return str_contains($xml, 'CrossIndustryInvoice')
             || str_contains($xml, 'urn:un:unece:uncefact')
