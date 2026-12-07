@@ -82,12 +82,10 @@ final class OcrMyPDFReaderTest extends BaseTestCase {
             imagefilledrectangle($small, 0, 0, 299, 39, $white);
             imagestring($small, 5, 10, 10, $line, $black);
             imagecopyresized($image, $small, 60, 60 + 170 * $index, 0, 0, 1080, 120, 300, 40);
-            imagedestroy($small);
         }
 
         $png = sys_get_temp_dir() . '/ocrmypdf_reader_test_' . uniqid() . '.png';
         imagepng($image, $png);
-        imagedestroy($image);
         $this->tempFiles[] = $png;
 
         $pdf = sys_get_temp_dir() . '/ocrmypdf_reader_test_' . uniqid() . '.pdf';

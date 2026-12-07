@@ -14,6 +14,7 @@ namespace Tests\Helper;
 
 use CommonToolkit\Helper\FileSystem\File;
 use PDFToolkit\Helper\{FpdiPageSize, TempPath};
+use PDFToolkit\Writers\ZugferdWriter;
 use RuntimeException;
 use setasign\Fpdi\Fpdi;
 use setasign\Fpdi\Tcpdf\Fpdi as TcpdfFpdi;
@@ -30,7 +31,7 @@ final class FpdiPageSizeTest extends BaseTestCase {
             $source->AddPage();
             File::write($path, $source->Output('', 'S'));
 
-            foreach ([new Fpdi, new TcpdfFpdi] as $pdf) {
+            foreach (self::adapters() as $pdf) {
                 $pdf->setSourceFile($path);
                 $template = $pdf->importPage(1);
 
@@ -51,7 +52,7 @@ final class FpdiPageSizeTest extends BaseTestCase {
      * Seite mit Breite und Hoehe null) - jetzt eine Ausnahme mit Seitennummer.
      */
     public function test_unbekannte_vorlage_ist_eine_klare_ausnahme(): void {
-        foreach ([new Fpdi, new TcpdfFpdi] as $pdf) {
+        foreach (self::adapters() as $pdf) {
             try {
                 FpdiPageSize::of($pdf, 'unbekannt', 3);
                 $this->fail('Keine Ausnahme fuer ' . $pdf::class);
@@ -59,5 +60,15 @@ final class FpdiPageSizeTest extends BaseTestCase {
                 $this->assertSame('Seite 3: Groesse der importierten Seite nicht lesbar', $e->getMessage());
             }
         }
+    }
+
+    /**
+     * FPDIs TCPDF-Adapter greift auf Interna von TCPDF 6 zu und gilt unter
+     * TCPDF 7 als nicht benutzbar; die Schreiber nehmen ihn dort nicht.
+     *
+     * @return list<Fpdi|TcpdfFpdi>
+     */
+    private static function adapters(): array {
+        return (new ZugferdWriter)->isFpdiAvailable() ? [new Fpdi, new TcpdfFpdi] : [new Fpdi];
     }
 }

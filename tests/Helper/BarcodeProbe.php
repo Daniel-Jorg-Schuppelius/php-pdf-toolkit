@@ -59,6 +59,5 @@ final class BarcodeProbe {
             $x += $narrow; // Lücke zwischen den Zeichen
         }
         imagepng($image, $path);
-        imagedestroy($image);
     }
 }

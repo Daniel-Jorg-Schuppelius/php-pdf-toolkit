@@ -141,12 +141,10 @@ class TesseractReaderTest extends BaseTestCase {
             imagefilledrectangle($small, 0, 0, 299, 39, $white);
             imagestring($small, 5, 10, 10, $text, $black);
             imagecopyresized($image, $small, 30, 40, 0, 0, 840, 120, 300, 40);
-            imagedestroy($small);
         }
 
         $path = sys_get_temp_dir() . '/tesseract_reader_test_' . uniqid() . '.png';
         imagepng($image, $path);
-        imagedestroy($image);
 
         return $path;
     }

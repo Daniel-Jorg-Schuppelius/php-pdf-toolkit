@@ -220,12 +220,10 @@ class PDFOcrHelperTest extends BaseTestCase {
             imagefilledrectangle($small, 0, 0, 299, 39, $white);
             imagestring($small, 5, 10, 10, $line, $black);
             imagecopyresized($image, $small, 60, 60 + 170 * $index, 0, 0, 1080, 120, 300, 40);
-            imagedestroy($small);
         }
 
         $png = $this->tempFiles[] = sys_get_temp_dir() . '/pdftk-ocrhelper-' . bin2hex(random_bytes(8)) . '.png';
         imagepng($image, $png);
-        imagedestroy($image);
 
         $pdf = $this->tempFiles[] = sys_get_temp_dir() . '/pdftk-ocrhelper-' . bin2hex(random_bytes(8)) . '.pdf';
         if (PDFPageHelper::imagesToPdf([$png], $pdf, 'a4', 10.0, 'portrait') === null || !is_file($pdf)) {
