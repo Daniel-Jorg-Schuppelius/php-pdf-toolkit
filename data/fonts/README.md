@@ -66,7 +66,18 @@ cp -r "$FD"/target/fonts/{core,pdfa} data/fonts/
 
 # 5) Aufräumen — vendor/ wieder in den Auslieferungszustand
 rm -rf "$FD/vendor" "$FD/util/vendor" "$FD/target"
+
+# 6) Glyphnamen der PDF/A-Textschriften an WinAnsi angleichen
+php scripts/fix-pdfa-glyph-names.php
 ```
+
+Schritt 6 ist Pflicht: Die Textschriften der Gruppe `pdfa` (Courier,
+Helvetica, Times) nennen drei Glyphen `ssharp`, `middot` und `micro`. TCPDF
+bettet sie unter WinAnsi ein, dort heißen die Zeichen `germandbls`,
+`periodcentered` und `mu`. Ohne die Umbenennung meldet veraPDF für jedes PDF
+mit „ß“, „·“ oder „µ“ in einer dieser Schriften eine fehlende Glyphe (PDF/A-3b,
+Regeln 6.2.11.4.1 und 6.2.11.5). Das Skript ändert nur die Namen, die
+Zeichenprogramme und Breiten bleiben; `Type1GlyphNamesTest` hält den Zustand fest.
 
 Erwartete Ausgabe in Schritt 3: `PROCESS COMPLETED: 71 CONVERTED FONT(S), 0 ERROR(S)!`
 
@@ -83,4 +94,5 @@ FontDataHelper::getActiveFontPath();
 ## Lizenzen
 
 Die Lizenzangaben der Quellen liegen als `LICENSE`/`README` in den jeweiligen
-Gruppenverzeichnissen und stammen unverändert aus `tc-font-mirror`.
+Gruppenverzeichnissen und stammen unverändert aus `tc-font-mirror`. Die Schriftprogramme der Gruppe
+`pdfa` sind gegenüber der Quelle geändert (Glyphnamen, siehe Schritt 6).
