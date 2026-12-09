@@ -67,14 +67,17 @@ class TesseractReaderTest extends BaseTestCase {
             $this->markTestSkipped('GD not available');
         }
 
-        $imagePath = $this->createTextImage('RECHNUNG 4711');
+        // Der GD-Bitmap-Font setzt "71" so eng, dass Tesseract 5.5 daraus
+        // "4/711" liest - geprueft wird der Bildweg, nicht die Lesbarkeit
+        // dieses Fonts, deshalb eine Ziffernfolge ohne diese Paarung.
+        $imagePath = $this->createTextImage('RECHNUNG 2026');
         try {
             $text = $this->reader->extractTextFromImage($imagePath, ['qualityCheck' => false]);
             if ($text === null) {
                 $this->markTestSkipped('tesseract not available');
             }
 
-            $this->assertStringContainsString('4711', $text);
+            $this->assertStringContainsString('RECHNUNG 2026', $text);
         } finally {
             @unlink($imagePath);
         }
