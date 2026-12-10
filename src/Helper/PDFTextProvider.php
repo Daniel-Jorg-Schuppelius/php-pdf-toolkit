@@ -132,13 +132,32 @@ final class PDFTextProvider {
      *
      * Nur Text-Reader, kein OCR-Fallback.
      * Dual-Strategy ist deaktiviert, damit garantiert der Layout-Text zurückkommt.
+     *
+     * Ligaturen, die pdftotext aus dem Wort genommen hat (iOS-/Quartz-PDFs),
+     * werden aus der Glyphennamen-Ebene wieder eingesetzt.
      */
     public function layoutText(): ?string {
-        return $this->getCachedOrExtract(PDFTextVariant::Layout, [
+        $fresh = !array_key_exists(PDFTextVariant::Layout->value, $this->textCache);
+        $text = $this->getCachedOrExtract(PDFTextVariant::Layout, [
             'layout' => true,
             'textOnly' => true,
             'dualStrategy' => false,
         ]);
+        if (!$fresh || $text === null || !LigatureRepair::isNeeded($text)) {
+            return $text;
+        }
+
+        // pdftotext hat Ligaturen mit ActualText ans Seitenende gestellt; die
+        // Glyphennamen-Ebene kennt den vollstaendigen Text ({@see LigatureRepair}).
+        $complete = $this->glyphNameText();
+        if ($complete === null) {
+            $this->logInfo("Layouttext verliert Ligaturen, Glyphennamen-Ebene nicht verfuegbar: {$this->pdfPath}");
+
+            return $text;
+        }
+        $this->logInfo("Layouttext verliert Ligaturen, aus der Glyphennamen-Ebene eingesetzt: {$this->pdfPath}");
+
+        return $this->textCache[PDFTextVariant::Layout->value] = LigatureRepair::repair($text, $complete);
     }
 
     /**

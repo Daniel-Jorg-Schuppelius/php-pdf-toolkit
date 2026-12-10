@@ -339,7 +339,11 @@ final class GlyphNameLayer {
                 }
             }
             $line .= $char;
-            $cursor = $x + $advance;
+            // Eine Ligatur mit ActualText traegt ihre Folgezeichen ohne Vorschub
+            // an derselben Stelle ("fl": f mit Vorschub, l mit 0); der Cursor
+            // darf dadurch nicht zuruecklaufen, sonst entsteht ein Leerzeichen
+            // mitten im Wort ("Aufl adung").
+            $cursor = max($cursor ?? $x, $x + $advance);
         }
 
         return $line;

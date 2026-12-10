@@ -223,6 +223,28 @@ class GlyphNameLayerTest extends TestCase {
     }
 
     /**
+     * Ligatur mit ActualText (iOS/Quartz): die Glyphe "f_l" traegt den Vorschub,
+     * das zweite Zeichen folgt an derselben Stelle mit Vorschub 0. Das darf
+     * kein Leerzeichen ins Wort setzen ("Aufl adung").
+     */
+    public function test_ligature_with_zero_advance_companion_stays_one_word(): void {
+        $glyphs = [['A', 'A', 50.0, '.556'], ['u', 'u', 55.838, '.556'], ['f', 'f_l', 61.676, '.781'], ['l', '', 61.676, '0'], ['a', 'a', 69.877, '.556']];
+        $xml = '<fill_text transform="1 0 0 -1 0 841.89">' . "\n" . '<span font="Test" trm="10.5 0 0 10.5">' . "\n";
+        foreach ($glyphs as [$unicode, $glyph, $x, $advance]) {
+            $xml .= sprintf('<g unicode="%s"%s x="%s" y="500" adv="%s"/>' . "\n", $unicode, $glyph === '' ? '' : ' glyph="' . $glyph . '"', $x, $advance);
+        }
+        $trace = $this->traceWithPages([
+            // genug benannte Glyphen, damit die Seite unter der 5-%-Schwelle bleibt
+            [$this->line(600.0, array_map(static fn (int $i): array => ['x', 'x', 50.0 + $i * 5.838], range(0, 59))), $xml . '</span>' . "\n" . '</fill_text>' . "\n"],
+        ]);
+
+        $result = GlyphNameLayer::fromTraceFile($trace);
+
+        $this->assertNotNull($result);
+        $this->assertStringEndsWith("\nAufla", $result->text);
+    }
+
+    /**
      * Eine Zeile im Trace-Format von "mutool draw -F trace".
      *
      * @param list<array{0: string, 1: string, 2: float}> $glyphs unicode, glyph, x
