@@ -2,7 +2,7 @@
 
 ## Projektübersicht
 
-PHP 8.2+ Bibliothek zur Text-Extraktion aus PDF-Dokumenten mit intelligenter Reader-Auswahl. Unterstützt sowohl Text-PDFs als auch gescannte Dokumente via OCR.
+PHP 8.3+ Bibliothek zur Text-Extraktion aus PDF-Dokumenten mit intelligenter Reader-Auswahl. Unterstützt sowohl Text-PDFs als auch gescannte Dokumente via OCR.
 
 ## Architektur
 

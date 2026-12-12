@@ -1,6 +1,6 @@
 # PHP PDF Toolkit
 
-A PHP 8.2+ library for extracting text from PDF documents and creating PDFs with intelligent reader/writer selection.
+A PHP 8.3+ library for extracting text from PDF documents and creating PDFs with intelligent reader/writer selection.
 
 ## Features
 
@@ -54,7 +54,7 @@ A PHP 8.2+ library for extracting text from PDF documents and creating PDFs with
 
 ## Requirements
 
-- PHP 8.2+
+- PHP 8.3+
 
 ### For Text Extraction (at least one)
 

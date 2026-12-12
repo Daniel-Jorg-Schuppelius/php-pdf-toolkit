@@ -23,7 +23,7 @@ jobs:
     - name: Set up PHP
       uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
       with:
-        php-version: '8.2'
+        php-version: '8.3'
     - name: Run install-dependencies.sh
       run: bash installscript/install-dependencies.sh
     - name: Validate composer.json and composer.lock
@@ -40,9 +40,9 @@ jobs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: vendor
-        key: ${{ runner.os }}-php-8.2-${{ hashFiles('composer.json') }}
+        key: ${{ runner.os }}-php-8.3-${{ hashFiles('composer.json') }}
         restore-keys: |
-          ${{ runner.os }}-php-8.2-
+          ${{ runner.os }}-php-8.3-
 
     - name: Install dependencies
       run: composer install --prefer-dist --no-progress --no-interaction
