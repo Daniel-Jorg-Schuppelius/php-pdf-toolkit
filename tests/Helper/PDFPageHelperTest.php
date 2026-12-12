@@ -50,7 +50,7 @@ final class PDFPageHelperTest extends BaseTestCase {
 
     public function test_scripts_exist(): void {
         $this->assertFileExists(PDFPageHelper::libraryPath());
-        foreach (['grid-split.js', 'page-arrange.js', 'page-nup.js', 'pdf-protect.js', 'image-page.js', 'page-stamp.js', 'pdf-metadata.js'] as $script) {
+        foreach (['grid-split.js', 'page-arrange.js', 'page-nup.js', 'pdf-protect.js', 'image-page.js', 'image-exact-page.js', 'page-stamp.js', 'pdf-metadata.js'] as $script) {
             $this->assertFileExists(PDFPageHelper::scriptPath($script));
         }
     }
@@ -246,6 +246,47 @@ final class PDFPageHelperTest extends BaseTestCase {
 
         $this->assertSame([], PDFPageHelper::renderPages($this->source, $this->workDir . '/x', 'gif'));
         $this->assertSame([], PDFPageHelper::renderPages($this->source, $this->workDir . '/x', 'png', 50, 5, 9));
+    }
+
+    public function test_black_and_white_keeps_pages_and_leaves_no_grey(): void {
+        $output = $this->workDir . '/mono.pdf';
+
+        $this->assertSame(3, PDFPageHelper::toBlackAndWhite($this->source, $output, 150));
+
+        // Seitenmaße bleiben (A4), auf ganze Bildpunkte bei 150 dpi genau
+        $info = (string) shell_exec('pdfinfo ' . escapeshellarg($output));
+        $this->assertSame(1, preg_match('/Page size:\s+([\d.]+) x ([\d.]+) pts/', $info, $m));
+        $this->assertEqualsWithDelta(595.0, (float) $m[1], 1.0);
+        $this->assertEqualsWithDelta(842.0, (float) $m[2], 1.0);
+
+        // Je Seite genau ein Bild mit einem Bit je Bildpunkt
+        $list = (string) shell_exec('pdfimages -list ' . escapeshellarg($output));
+        $this->assertSame(3, preg_match_all('/^\s*\d+\s+\d+\s+image\s+\d+\s+\d+\s+gray\s+1\s+1\s/m', $list), $list);
+
+        // Die Beschriftung ist noch da: Schwarz auf der Seite
+        $png = $this->workDir . '/mono-check';
+        shell_exec('pdftoppm -r 50 -gray -f 1 -l 1 -singlefile -png ' . escapeshellarg($output) . ' ' . escapeshellarg($png));
+        $this->assertFileExists($png . '.png');
+        if (function_exists('imagecreatefrompng')) {
+            $image = imagecreatefrompng($png . '.png');
+            $this->assertNotFalse($image);
+            $dark = 0;
+            for ($y = 0; $y < imagesy($image); $y += 2) {
+                for ($x = 0; $x < imagesx($image); $x += 2) {
+                    $dark += (imagecolorat($image, $x, $y) & 0xFF) < 128 ? 1 : 0;
+                }
+            }
+            $this->assertGreaterThan(0, $dark, 'Die gerasterte Seite ist leer');
+        }
+    }
+
+    public function test_black_and_white_rejects_bad_input(): void {
+        $output = $this->workDir . '/mono.pdf';
+
+        $this->assertNull(PDFPageHelper::toBlackAndWhite('/nonexistent.pdf', $output));
+        $this->assertNull(PDFPageHelper::toBlackAndWhite($this->source, $output, 10));
+        $this->assertNull(PDFPageHelper::toBlackAndWhite($this->source, $output, 300, 1.0));
+        $this->assertFileDoesNotExist($output);
     }
 
     public function test_images_to_pdf_keeps_the_bytes(): void {

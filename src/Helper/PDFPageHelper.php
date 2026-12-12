@@ -299,6 +299,92 @@ final class PDFPageHelper {
     }
 
     /**
+     * Schreibt eine PDF neu als reines Schwarz-Weiß: Jede Seite wird gerastert,
+     * jeder Bildpunkt ist danach schwarz oder weiß (ein Bit), die Seitenmaße
+     * bleiben. Das Ergebnis besteht nur aus Bildern - Text ist nicht mehr
+     * markierbar.
+     *
+     * Für Belege, die ein Drucker ohne Graustufen ausgibt (Thermo-
+     * Etikettendrucker): Ein Etikett, das als geglättetes Bild vorliegt, hat
+     * graue Kanten; der Drucker rastert sie, Schrift und Strichcode fransen
+     * aus. Mit festem Schwellwert entscheidet diese Funktion selbst, statt es
+     * dem Drucker zu überlassen. Farbe und Grauflächen gehen dabei verloren.
+     *
+     * @param int $dpi Auflösung des Ergebnisses; wird gesenkt, wenn eine Seite sonst über {@see RasterLimit::maxPixels()} läge
+     * @param float $threshold Helligkeit 0..1, unter der ein Bildpunkt schwarz wird
+     * @return int|null Seitenzahl des Ergebnisses, null bei Fehler
+     */
+    public static function toBlackAndWhite(string $inputPath, string $outputPath, int $dpi = 600, float $threshold = 0.5): ?int {
+        if (!PDFHelper::isValidPdf($inputPath)) {
+            self::logError('Ungültige PDF-Datei', ['path' => $inputPath]);
+            return null;
+        }
+        if ($dpi < 72 || $threshold <= 0.0 || $threshold >= 1.0) {
+            self::logError('Ungültige Angaben für Schwarz-Weiß', ['dpi' => $dpi, 'threshold' => $threshold]);
+            return null;
+        }
+        if (!Config::getInstance()->isExecutableAvailable('gs-mono-png')) {
+            self::logError('Ghostscript (gs-mono-png) ist nicht konfiguriert oder nicht verfügbar');
+            return null;
+        }
+
+        $pageCount = PDFHelper::getPageCount($inputPath);
+        $effectiveDpi = $pageCount > 0 ? RasterLimit::dpiFor($inputPath, (float) $dpi) : null;
+        if ($effectiveDpi === null) {
+            self::logError('Seiten nicht rasterbar', ['path' => $inputPath, 'pages' => $pageCount]);
+            return null;
+        }
+        // Ganze Zahl: aus ihr rechnet das Skript die Seitenmaße zurück
+        $effectiveDpi = (int) max(1, floor($effectiveDpi));
+
+        // Ohne Schwellwert rastert pngmono Grauwerte zu Punktmustern
+        $postscript = sprintf('{%s lt {0} {1} ifelse} settransfer', number_format($threshold, 3, '.', ''));
+
+        $workDir = TempPath::directory('pdf-mono');
+        try {
+            $images = [];
+            for ($page = 1; $page <= $pageCount; $page++) {
+                $image = sprintf('%s/seite-%04d.png', $workDir, $page);
+                $output = [];
+                $returnCode = 0;
+                $ok = ConfinedTool::execute('gs-mono-png', [
+                    '[DPI]' => (string) $effectiveDpi,
+                    '[FIRST-PAGE]' => sprintf('-dFirstPage=%d', $page),
+                    '[LAST-PAGE]' => sprintf('-dLastPage=%d', $page),
+                    '[OUTPUT]' => $image,
+                    '[POSTSCRIPT]' => $postscript,
+                    '[INPUT]' => $inputPath,
+                ], $output, $returnCode, ToolTimeout::forRendering($inputPath, 1), mergeStderr: true);
+
+                if (!$ok || $returnCode !== 0 || !File::exists($image)) {
+                    self::logError('Ghostscript-Rastern in Schwarz-Weiß fehlgeschlagen', [
+                        'page' => $page,
+                        'returnCode' => $returnCode,
+                        'output' => implode("\n", $output),
+                    ]);
+                    return null;
+                }
+                $images[] = $image;
+            }
+
+            $pages = self::runScript('mutool-image-exact-page', 'image-exact-page.js', [
+                '[OUTPUT]' => $outputPath,
+                '[DPI]' => (string) $effectiveDpi,
+                '[IMAGES]' => $images,
+            ], ToolTimeout::forSize(...$images));
+            if ($pages === null || !File::exists($outputPath)) {
+                return null;
+            }
+
+            self::logInfo('PDF in Schwarz-Weiß geschrieben', ['input' => $inputPath, 'pages' => $pages, 'dpi' => $effectiveDpi]);
+
+            return $pages;
+        } finally {
+            Folder::delete($workDir, true);
+        }
+    }
+
+    /**
      * Legt Bilder je auf eine Seite eines Blatts, ohne sie neu zu kodieren
      * (JPEG bleibt JPEG). Jedes Bild wird in den Bereich innerhalb des Rands
      * eingepasst und zentriert, über seine Größe bei 150 dpi nicht vergrößert.

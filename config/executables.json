@@ -595,6 +595,41 @@
                 "[IMAGES]"
             ]
         },
+        "mutool-image-exact-page": {
+            "path": "mutool",
+            "required": false,
+            "description": "MuPDF: Bilder je auf eine Seite in Bildgroesse bei [DPI] (data/mupdf/image-exact-page.js); [IMAGES] als escapte Pfadfolge",
+            "package": "mupdf-tools",
+            "arguments": [
+                "run",
+                "[SCRIPT]",
+                "[LIB]",
+                "[OUTPUT]",
+                "[DPI]",
+                "[IMAGES]"
+            ]
+        },
+        "gs-mono-png": {
+            "path": "gs",
+            "required": false,
+            "description": "Ghostscript: eine Seite als PNG mit einem Bit je Pixel (Geraet pngmono); [POSTSCRIPT] setzt den Schwellwert, sonst rastert Ghostscript Grauwerte",
+            "package": "ghostscript",
+            "arguments": [
+                "-dSAFER",
+                "-dNOPAUSE",
+                "-dBATCH",
+                "-dQUIET",
+                "-sDEVICE=pngmono",
+                "-r[DPI]",
+                "[FIRST-PAGE]",
+                "[LAST-PAGE]",
+                "-sOutputFile=[OUTPUT]",
+                "-c",
+                "'[POSTSCRIPT]'",
+                "-f",
+                "[INPUT]"
+            ]
+        },
         "mutool-page-stamp": {
             "path": "mutool",
             "required": false,
