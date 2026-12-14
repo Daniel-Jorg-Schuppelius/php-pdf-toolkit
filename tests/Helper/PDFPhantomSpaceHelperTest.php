@@ -93,6 +93,26 @@ final class PDFPhantomSpaceHelperTest extends BaseTestCase {
 
     private const PLAIN_CONTENT = "BT\n/F1 12 Tf\n1 0 0 1 72 720 Tm\n(Inhalts ver) Tj\nET\n";
 
+    /**
+     * CID-Schrift F3 wie SkyPDF (14.12.2026): Code + 0x1D = Unicode, die
+     * ToUnicode-Tabelle beginnt bei <0010> und kennt das Leerzeichen <0003>
+     * nicht. Erst Trennstelle ("0 0 Td"), dann echtes Leerzeichen.
+     */
+    private const GAP_CONTENT = <<<'PDF'
+        BT
+        /F3 12 Tf
+        1 0 0 1 72 640 Tm
+        <002C0051> Tj
+        10.008 0 Td <0003> Tj
+        0 0 Td <004B0044004F00570056> Tj
+        25.344 0 Td <0003> Tj
+        3.336 0 Td <005900480055> Tj
+        ET
+        PDF;
+
+    /** I n h a l t s v e r: Code = Unicode - 0x1D */
+    private const GAP_ENTRIES = ['002C' => '0049', '0044' => '0061', '0048' => '0065', '004B' => '0068', '004F' => '006C', '0051' => '006E', '0055' => '0072', '0056' => '0073', '0057' => '0074', '0059' => '0076'];
+
     public function test_original_carries_the_phantom_spaces(): void {
         $text = self::mupdfText($this->pdf('original.pdf', self::CONTENT));
 
@@ -130,6 +150,67 @@ final class PDFPhantomSpaceHelperTest extends BaseTestCase {
         $this->assertFileDoesNotExist($output);
     }
 
+    public function test_original_without_space_mapping_glues_the_words(): void {
+        $text = self::mupdfText($this->pdf('luecke.pdf', self::GAP_CONTENT, self::GAP_ENTRIES));
+
+        $this->assertStringNotContainsString('Inhalts ver', $text);
+        $this->assertStringContainsString("\u{FFFD}", $text, 'MuPDF liest das Leerzeichen-Glyph als Ersatzzeichen');
+    }
+
+    /**
+     * Das Leerzeichen wird nach dem Versatz der Tabelle nachgetragen; danach
+     * greift die Phantom-Regel wie bei einer vollständigen Tabelle.
+     */
+    public function test_fills_the_missing_space_and_removes_phantoms(): void {
+        $source = $this->pdf('luecke.pdf', self::GAP_CONTENT, self::GAP_ENTRIES);
+        $output = $this->workDir . '/bereinigt.pdf';
+
+        $this->assertTrue(PDFPhantomSpaceHelper::removePhantomSpaces($source, $output));
+
+        $this->assertStringContainsString('Inhalts ver', self::mupdfText($output));
+        $this->assertSame($this->render($source, 'vorher'), $this->render($output, 'nachher'), 'Die Seite sieht gleich aus');
+    }
+
+    /** Ohne festen Versatz ist der Code des Leerzeichens nicht ableitbar: nichts ändern. */
+    public function test_no_fill_without_a_common_offset(): void {
+        $entries = self::GAP_ENTRIES;
+        $entries['0059'] = '0077'; // v -> w: ein Eintrag weicht ab
+        $source = $this->pdf('luecke-ohne-versatz.pdf', self::GAP_CONTENT, $entries);
+        $output = $this->workDir . '/bereinigt.pdf';
+
+        $this->assertFalse(PDFPhantomSpaceHelper::removePhantomSpaces($source, $output));
+        $this->assertFileDoesNotExist($output);
+    }
+
+    /**
+     * ToUnicode als bfrange mit langem Array (512 Einträge, gut 3500 Zeichen):
+     * Daran brach das Skript mit "regexec failed" ab (MuJS, [^\]]* ab etwa
+     * 1000 Zeichen) - gemessen 14.12.2026 an 491 von 3825 Katalog-PDFs.
+     */
+    public function test_long_bfrange_array_is_read(): void {
+        $source = $this->pdf('langes-array.pdf', self::CONTENT, null, 'array');
+        $this->assertSame(2, substr_count(self::mupdfText($source), 'In halts'), 'MuPDF liest das Array: beide Zeilen mit Trennstelle');
+        $output = $this->workDir . '/bereinigt.pdf';
+
+        $this->assertTrue(PDFPhantomSpaceHelper::removePhantomSpaces($source, $output));
+
+        $this->assertSame(2, substr_count(self::mupdfText($output), 'Inhalts'), 'Auch die CID-Schrift mit langem bfrange-Array');
+    }
+
+    /**
+     * ToUnicode über 64 KB in Blöcken zu 100 bfrange-Einträgen (wie PDF::API2
+     * in Znuny-Tickets): RegExp.exec mit /g lief endlos, weil MuJS lastIndex
+     * als 16-Bit-Zahl führt (14.12.2026, Kassenbuch-Ticket aus Katalog 2036).
+     */
+    public function test_to_unicode_beyond_64_kb_is_read(): void {
+        $source = $this->pdf('lange-tabelle.pdf', self::CONTENT, null, 'blocks');
+        $output = $this->workDir . '/bereinigt.pdf';
+
+        $this->assertTrue(PDFPhantomSpaceHelper::removePhantomSpaces($source, $output));
+
+        $this->assertSame(2, substr_count(self::mupdfText($output), 'Inhalts'), 'Auch die CID-Schrift mit der langen Tabelle');
+    }
+
     public function test_invalid_input_is_refused(): void {
         $source = $this->workDir . '/kein.pdf';
         file_put_contents($source, 'kein PDF');
@@ -163,9 +244,17 @@ final class PDFPhantomSpaceHelperTest extends BaseTestCase {
     /**
      * PDF mit Helvetica (WinAnsi, /Widths) als F1 und einer CID-Schrift
      * (Identity-H, /W, ToUnicode) als F2: 1=I, 2=n, 3=Leerzeichen, 4=h,
-     * 5=a, 6=l, 7=t, 8=s.
+     * 5=a, 6=l, 7=t, 8=s. Mit $gapEntries dazu F3: eine CID-Schrift, deren
+     * ToUnicode-Tabelle nur diese Einträge kennt (Codebereich ab <0010>).
+     *
+     * $f2Cmap wählt die Form der ToUnicode-Tabelle von F2: 'bfchar' (die acht
+     * Einträge), 'array' (ein bfrange-Array über <0001>-<0200>, danach
+     * Füllwerte) oder 'blocks' (die acht Einträge, danach Blöcke zu 100
+     * Einzel-bfrange mit Füllwerten bis über 64 KB).
+     *
+     * @param array<string, string>|null $gapEntries Code => Unicode (je vier Hex-Ziffern)
      */
-    private function pdf(string $name, string $content): string {
+    private function pdf(string $name, string $content, ?array $gapEntries = null, string $f2Cmap = 'bfchar'): string {
         $widths = array_fill(0, 95, 556);
         foreach ([32 => 278, 45 => 333, 65 => 667, 73 => 278, 98 => 556, 101 => 556, 108 => 222, 114 => 333, 115 => 500, 116 => 278, 118 => 500, 121 => 500] as $code => $width) {
             $widths[$code - 32] = $width;
@@ -173,6 +262,28 @@ final class PDFPhantomSpaceHelperTest extends BaseTestCase {
         $toUnicode = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n"
             . "8 beginbfchar\n<0001> <0049>\n<0002> <006E>\n<0003> <0020>\n<0004> <0068>\n<0005> <0061>\n<0006> <006C>\n<0007> <0074>\n<0008> <0073>\nendbfchar\n"
             . "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n";
+        $unicodes = ['0049', '006E', '0020', '0068', '0061', '006C', '0074', '0073'];
+        if ($f2Cmap === 'array') {
+            $items = array_merge(array_map(static fn (string $u): string => "<$u>", $unicodes), array_fill(0, 504, '<003F>'));
+            $toUnicode = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n"
+                . "1 beginbfrange\n<0001> <0200> [" . implode(' ', $items) . "]\nendbfrange\n"
+                . "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n";
+        } elseif ($f2Cmap === 'blocks') {
+            $lines = [];
+            foreach ($unicodes as $i => $unicode) {
+                $code = sprintf('%04X', $i + 1);
+                $lines[] = "<$code> <$code> <$unicode>";
+            }
+            for ($code = 0x10; count($lines) < 3600; $code++) {
+                $lines[] = sprintf('<%04X> <%04X> <003F>', $code, $code);
+            }
+            $toUnicode = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n";
+            foreach (array_chunk($lines, 100) as $block) {
+                $toUnicode .= count($block) . " beginbfrange\n" . implode("\n", $block) . "\nendbfrange\n";
+            }
+            $toUnicode .= "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n";
+            self::assertGreaterThan(65536, strlen($toUnicode));
+        }
 
         $objects = [
             1 => '<< /Type /Catalog /Pages 2 0 R >>',
@@ -185,6 +296,20 @@ final class PDFPhantomSpaceHelperTest extends BaseTestCase {
             8 => self::stream($toUnicode),
             9 => '<< /Type /FontDescriptor /FontName /Helvetica /Flags 32 /FontBBox [-166 -225 1000 931] /ItalicAngle 0 /Ascent 718 /Descent -207 /CapHeight 718 /StemV 88 >>',
         ];
+        if ($gapEntries !== null) {
+            $gapCmap = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n1 begincodespacerange\n<0010> <0081>\nendcodespacerange\n"
+                . count($gapEntries) . " beginbfchar\n";
+            foreach ($gapEntries as $code => $unicode) {
+                $gapCmap .= "<$code> <$unicode>\n";
+            }
+            $gapCmap .= "endbfchar\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n";
+            $objects[3] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R /F3 10 0 R >> >> >>';
+            $objects[10] = '<< /Type /Font /Subtype /Type0 /BaseFont /Helvetica /Encoding /Identity-H /DescendantFonts [11 0 R] /ToUnicode 12 0 R >>';
+            // Breiten wie Helvetica: Leerzeichen 278, I 278, a e h n 556, l 222, r 333, s v 500, t 278
+            $objects[11] = '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Helvetica /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 9 0 R /DW 1000 '
+                . '/W [3 [278] 44 [278] 68 [556] 72 [556] 75 [556] 79 [222] 81 [556] 85 [333] 86 [500] 87 [278] 89 [500]] >>';
+            $objects[12] = self::stream($gapCmap);
+        }
 
         $pdf = "%PDF-1.7\n";
         $offsets = [];

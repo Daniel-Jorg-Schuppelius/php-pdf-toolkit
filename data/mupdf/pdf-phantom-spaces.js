@@ -31,12 +31,14 @@
 // Ein Leerzeichen ist ein Code, den die ToUnicode-Tabelle der Schrift auf
 // U+0020 abbildet; eine einfache Schrift ohne ToUnicode nimmt Code 32 bzw.
 // /space aus den Differences, eine CID-Schrift ohne ToUnicode bleibt
-// unberuehrt.
+// unberuehrt. Fehlt der Tabelle nur das Leerzeichen, wird es vorher
+// nachgetragen (siehe "Luecke fuer das Leerzeichen").
 //
 // Seiten und Form-XObjects werden je Strom bearbeitet (gemeinsam genutzte
-// Stroeme einmal). Die Ausgabe entsteht nur, wenn etwas entfernt wurde. Die
-// vorletzte Ausgabezeile nennt die Zahl der bereinigten Stellen, die letzte
-// die Seitenzahl der Datei.
+// Stroeme einmal). Die Ausgabe entsteht nur, wenn etwas entfernt oder
+// nachgetragen wurde. Die vorletzte Ausgabezeile nennt die Zahl der
+// bereinigten Stellen und nachgetragenen Leerzeichen-Codes, die letzte die
+// Seitenzahl der Datei.
 
 var SCRIPT = "pdf-phantom-spaces";
 load(scriptArgs[0]);
@@ -81,10 +83,22 @@ function toNumber(word) {
     return sign * parseFloat(word);
 }
 
+// Bytes als Zeichen 0-255. In Stuecken zu 512 Zeichen: "+=" ueber den ganzen
+// Text kopiert in MuJS jedes Mal alles (72 KB ToUnicode: 0,7 s). Nicht
+// String.fromCharCode.apply: 1024 Argumente sprengen den Stapel von MuJS in
+// MuPDF 1.17 bis 1.21 ("stack overflow", gemessen 14.12.2026).
 function bufferText(buffer) {
-    var text = "";
-    for (var i = 0; i < buffer.length; i++) text += String.fromCharCode(buffer[i]);
-    return text;
+    var parts = [];
+    var chunk = "";
+    for (var i = 0; i < buffer.length; i++) {
+        chunk += String.fromCharCode(buffer[i]);
+        if (chunk.length === 512) {
+            parts.push(chunk);
+            chunk = "";
+        }
+    }
+    parts.push(chunk);
+    return parts.join("");
 }
 
 function objectNumber(obj) {
@@ -101,47 +115,220 @@ function hexNumber(text) {
     return parseInt(text, 16);
 }
 
+// ToUnicode lesen. Nie RegExp.exec mit /g in einer Schleife: MuJS fuehrt
+// lastIndex als 16-Bit-Zahl. Endet ein Treffer hinter Zeichen 65535, springt
+// lastIndex an den Anfang zurueck, und die Schleife laeuft endlos (gemessen
+// 14.12.2026, mutool 1.25.1: Znuny-Ticket mit 72 KB ToUnicode, das Skript hing
+// ohne Ende). String.match mit /g zaehlt richtig. Ebenso kein Regex mit
+// [^...]* ueber lange Stuecke: Ab etwa 1000 Zeichen bricht MuJS mit
+// "regexec failed" ab (491 von 3825 Katalog-PDFs, lange bfrange-Arrays).
+
+// Inhalte der Bloecke "begin<name> ... end<name>"
+function cmapBlocks(text, name) {
+    var open = "begin" + name;
+    var close = "end" + name;
+    var bodies = [];
+    var at = text.indexOf(open);
+    while (at >= 0) {
+        var end = text.indexOf(close, at + open.length);
+        if (end < 0) break;
+        bodies.push(text.substring(at + open.length, end));
+        at = text.indexOf(open, end + close.length);
+    }
+    return bodies;
+}
+
+function hexDigits(token) {
+    return token.replace(/[<>\s]/g, "");
+}
+
+// Paare "<a> <b>" eines Blocks (codespacerange, bfchar) als [a, b] in Hex-Ziffern
+function cmapPairs(body) {
+    var found = body.match(/<[0-9A-Fa-f]+>\s*<[0-9A-Fa-f]+>/g) || [];
+    var pairs = [];
+    for (var i = 0; i < found.length; i++) {
+        var digits = found[i].match(/[0-9A-Fa-f]+/g);
+        pairs.push([digits[0], digits[1]]);
+    }
+    return pairs;
+}
+
+// Ruft fn(lo, hi, start, items, digits) fuer jeden Eintrag eines bfrange-Blocks
+// auf: start ist die Hex-Ziffernfolge des Zielwerts (<lo> <hi> <start>), items
+// die Liste der Hex-Ziffernfolgen (<lo> <hi> [<a> <b> ...]); das jeweils andere
+// ist null. digits: Ziffern von lo (fuer die Codebreite).
+function eachBfrange(body, fn) {
+    var tokens = body.match(/<[0-9A-Fa-f\s]*>|\[|\]/g) || [];
+    var i = 0;
+    while (i + 2 < tokens.length) {
+        var lo = hexDigits(tokens[i]);
+        var hi = hexDigits(tokens[i + 1]);
+        var third = tokens[i + 2];
+        if (tokens[i].charAt(0) !== "<" || tokens[i + 1].charAt(0) !== "<" || lo === "" || hi === "") {
+            i++;
+            continue;
+        }
+        if (third.charAt(0) === "<") {
+            fn(hexNumber(lo), hexNumber(hi), hexDigits(third), null, lo);
+            i += 3;
+            continue;
+        }
+        if (third !== "[") {
+            i++;
+            continue;
+        }
+        var items = [];
+        var k = i + 3;
+        for (; k < tokens.length && tokens[k] !== "]"; k++) {
+            if (tokens[k].charAt(0) === "<") items.push(hexDigits(tokens[k]));
+        }
+        fn(hexNumber(lo), hexNumber(hi), null, items, lo);
+        i = k + 1;
+    }
+}
+
 // Codes, die die ToUnicode-Tabelle auf U+0020 abbildet, und die Breite eines Codes in Bytes
 function spacesFromToUnicode(cmap) {
     var text = bufferText(cmap.readStream());
     var result = { width: 0, codes: {} };
-    var range = /begincodespacerange([\s\S]*?)endcodespacerange/g;
-    var m;
-    while ((m = range.exec(text)) !== null) {
-        var first = /<([0-9A-Fa-f]+)>/.exec(m[1]);
-        if (first) result.width = Math.max(result.width, Math.ceil(first[1].length / 2));
+    var b, i;
+    var spaces = cmapBlocks(text, "codespacerange");
+    for (b = 0; b < spaces.length; b++) {
+        var first = cmapPairs(spaces[b]);
+        if (first.length > 0) result.width = Math.max(result.width, Math.ceil(first[0][0].length / 2));
     }
-    var chars = /beginbfchar([\s\S]*?)endbfchar/g;
-    while ((m = chars.exec(text)) !== null) {
-        var pair = /<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g;
-        var p;
-        while ((p = pair.exec(m[1])) !== null) {
-            if (result.width === 0) result.width = Math.ceil(p[1].length / 2);
-            if (p[2].length <= 4 && hexNumber(p[2]) === 0x20) result.codes[hexNumber(p[1])] = true;
+    var chars = cmapBlocks(text, "bfchar");
+    for (b = 0; b < chars.length; b++) {
+        var pairs = cmapPairs(chars[b]);
+        for (i = 0; i < pairs.length; i++) {
+            if (result.width === 0) result.width = Math.ceil(pairs[i][0].length / 2);
+            if (pairs[i][1].length <= 4 && hexNumber(pairs[i][1]) === 0x20) result.codes[hexNumber(pairs[i][0])] = true;
         }
     }
-    var ranges = /beginbfrange([\s\S]*?)endbfrange/g;
-    while ((m = ranges.exec(text)) !== null) {
-        var entry = /<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(<([0-9A-Fa-f]+)>|\[([^\]]*)\])/g;
-        var r;
-        while ((r = entry.exec(m[1])) !== null) {
-            var lo = hexNumber(r[1]);
-            var hi = hexNumber(r[2]);
-            if (result.width === 0) result.width = Math.ceil(r[1].length / 2);
-            if (r[4] !== undefined && r[4] !== "") {
-                var start = hexNumber(r[4]);
-                if (r[4].length <= 4 && start <= 0x20 && 0x20 - start <= hi - lo) result.codes[lo + 0x20 - start] = true;
-            } else if (r[5] !== undefined) {
-                var items = r[5].match(/<([0-9A-Fa-f]+)>/g) || [];
-                for (var k = 0; k < items.length && lo + k <= hi; k++) {
-                    var value = items[k].substring(1, items[k].length - 1);
-                    if (value.length <= 4 && hexNumber(value) === 0x20) result.codes[lo + k] = true;
-                }
+    var ranges = cmapBlocks(text, "bfrange");
+    for (b = 0; b < ranges.length; b++) {
+        eachBfrange(ranges[b], function (lo, hi, start, items, digits) {
+            if (result.width === 0) result.width = Math.ceil(digits.length / 2);
+            if (start !== null) {
+                var value = hexNumber(start);
+                if (start !== "" && start.length <= 4 && value <= 0x20 && 0x20 - value <= hi - lo) result.codes[lo + 0x20 - value] = true;
+                return;
             }
-        }
+            for (var k = 0; k < items.length && lo + k <= hi; k++) {
+                if (items[k] !== "" && items[k].length <= 4 && hexNumber(items[k]) === 0x20) result.codes[lo + k] = true;
+            }
+        });
     }
     if (result.width === 0) result.width = 1;
     return result;
+}
+
+// ------------------------------------------------------------ Luecke fuer das Leerzeichen
+//
+// Manche Erzeuger bilden in der ToUnicode-Tabelle jeden gezeigten Code ab
+// ausser dem Leerzeichen - so SkyPDF (gemessen 14.12.2026, Pruefungsbericht):
+// Der Codebereich beginnt erst bei <0010>, das Leerzeichen <0003> liegt davor.
+// MuPDF liest es als U+FFFD, pdf2docx verwirft es; aus "Wiedergabe des
+// Bestaetigungsvermerks" wurde "WiedergabedesBestaetigungsvermerks", und die
+// Phantom-Regel oben fand kein Leerzeichen. Die Eintraege folgen einem festen
+// Versatz (Code + 0x1D = Unicode, die Glyphenreihenfolge der TrueType-Schrift);
+// nach demselben Versatz ist <0003> das Leerzeichen.
+//
+// Regel: Bildet die Tabelle keinen Code auf U+0020 ab und haben alle
+// Eintraege fuer druckbares ASCII (mindestens MIN_ASCII) denselben Versatz,
+// wird der Code fuer U+0020 nach diesem Versatz nachgetragen - nur wenn er
+// frei ist und die Schrift ihm eine Breite gibt, die groesser als null ist und
+// keine Buchstabenbreite uebersteigt. Ohne Breiten bleibt die Tabelle, wie sie ist.
+
+var MIN_ASCII = 10;
+
+// Einzelne Zuordnungen Code -> UTF-16-Einheit der Tabelle und ihre Codebereiche
+function toUnicodeEntries(text) {
+    var result = { width: 0, map: {}, ranges: [] };
+    var b, i, pairs;
+    var spaces = cmapBlocks(text, "codespacerange");
+    for (b = 0; b < spaces.length; b++) {
+        pairs = cmapPairs(spaces[b]);
+        for (i = 0; i < pairs.length; i++) {
+            result.width = Math.max(result.width, Math.ceil(pairs[i][0].length / 2));
+            result.ranges.push([hexNumber(pairs[i][0]), hexNumber(pairs[i][1])]);
+        }
+    }
+    var chars = cmapBlocks(text, "bfchar");
+    for (b = 0; b < chars.length; b++) {
+        pairs = cmapPairs(chars[b]);
+        for (i = 0; i < pairs.length; i++) {
+            if (result.width === 0) result.width = Math.ceil(pairs[i][0].length / 2);
+            result.map[hexNumber(pairs[i][0])] = pairs[i][1].length <= 4 ? hexNumber(pairs[i][1]) : -1;
+        }
+    }
+    var ranges = cmapBlocks(text, "bfrange");
+    for (b = 0; b < ranges.length; b++) {
+        eachBfrange(ranges[b], function (lo, hi, start, items, digits) {
+            if (result.width === 0) result.width = Math.ceil(digits.length / 2);
+            if (hi - lo > 65535) return;
+            if (start !== null) {
+                var first = start !== "" && start.length <= 4 ? hexNumber(start) : -1;
+                for (var c = lo; c <= hi; c++) result.map[c] = first < 0 ? -1 : first + c - lo;
+                return;
+            }
+            for (var k = 0; k < items.length && lo + k <= hi; k++) {
+                result.map[lo + k] = items[k] !== "" && items[k].length <= 4 ? hexNumber(items[k]) : -1;
+            }
+        });
+    }
+    if (result.width === 0) result.width = 1;
+    return result;
+}
+
+function hexCode(code, width) {
+    var text = code.toString(16).toUpperCase();
+    while (text.length < width * 2) text = "0" + text;
+    return "<" + text + ">";
+}
+
+// Traegt den Code fuer U+0020 nach, wenn die Regel oben greift; true bei Aenderung
+function completeSpaceMapping(toUnicode, widths) {
+    if (widths === null) return false;
+    var text = bufferText(toUnicode.readStream());
+    var entries = toUnicodeEntries(text);
+    var offset = null;
+    var ascii = 0;
+    var widest = 0;
+    for (var key in entries.map) {
+        var code = toNumber(key);
+        var unicode = entries.map[key];
+        if (unicode === 0x20) return false;
+        if (unicode < 0x21 || unicode > 0x7E) continue;
+        if (offset === null) offset = unicode - code;
+        else if (unicode - code !== offset) return false;
+        ascii++;
+        if ((unicode >= 0x41 && unicode <= 0x5A) || (unicode >= 0x61 && unicode <= 0x7A)) {
+            var letter = widths.byCode[code];
+            widest = Math.max(widest, letter === undefined ? widths.fallback : letter);
+        }
+    }
+    if (offset === null || ascii < MIN_ASCII) return false;
+    var space = 0x20 - offset;
+    if (space < 0 || space >= Math.pow(256, entries.width) || entries.map[space] !== undefined) return false;
+    var width = widths.byCode[space];
+    if (width === undefined) width = widths.fallback;
+    if (!(width > 0) || width > widest) return false;
+
+    var inRange = false;
+    for (var i = 0; i < entries.ranges.length; i++) {
+        if (entries.ranges[i][0] <= space && space <= entries.ranges[i][1]) inRange = true;
+    }
+    var spaceHex = hexCode(space, entries.width);
+    var addition = (inRange ? "" : "1 begincodespacerange\n" + spaceHex + " " + spaceHex + "\nendcodespacerange\n")
+        + "1 beginbfchar\n" + spaceHex + " <0020>\nendbfchar\n";
+    var end = text.lastIndexOf("endcmap");
+    if (end < 0) return false;
+    var repaired = text.substring(0, end) + addition + text.substring(end);
+    var buffer = new Buffer();
+    for (var b = 0; b < repaired.length; b++) buffer.writeByte(repaired.charCodeAt(b) & 255);
+    toUnicode.writeStream(buffer);
+    return true;
 }
 
 // Leerzeichen einer einfachen Schrift ohne ToUnicode: Code 32, ausser die
@@ -208,7 +395,12 @@ function glyphWidths(font, subtype) {
     return simple;
 }
 
-// Je Schriftname der Ressourcen: Leerzeichen-Codes, Codebreite in Bytes, Glyphbreiten
+// Je Schriftname der Ressourcen: Leerzeichen-Codes, Codebreite in Bytes, Glyphbreiten. Jede
+// Schrift wird nur einmal ausgewertet (fontCache, je Objektnummer): Die
+// Ressourcen wiederholen sich auf jeder Seite, und completeSpaceMapping
+// entfaltet die ganze ToUnicode-Tabelle - je Seite neu verdreifachte das die
+// Laufzeit (Baader Bank, 1175 Seiten: 86 s ohne Luecken-Regel, 216 s mit ihr
+// ohne Zwischenspeicher, gemessen 14.12.2026).
 function fontInfo(resources) {
     var map = {};
     if (isMissing(resources)) return map;
@@ -216,17 +408,40 @@ function fontInfo(resources) {
     if (isMissing(fonts) || !fonts.isDictionary()) return map;
     eachEntry(fonts, function (key, font) {
         if (isMissing(font) || !font.isDictionary()) return;
-        var subtype = nameOf(font.get("Subtype"));
-        if (subtype === "Type3") return;
-        var toUnicode = font.get("ToUnicode");
-        var info = null;
-        if (!isMissing(toUnicode) && toUnicode.isStream()) info = spacesFromToUnicode(toUnicode);
-        else if (subtype !== "Type0") info = spacesFromEncoding(font);
-        if (info === null) return;
-        info.widths = glyphWidths(font, subtype);
-        map[key] = info;
+        var id = streamKey(font);
+        var info;
+        if (id !== null && fontCache.hasOwnProperty(id)) {
+            info = fontCache[id];
+        } else {
+            info = fontSpaces(font);
+            if (id !== null) fontCache[id] = info;
+        }
+        if (info !== null) map[key] = info;
     });
     return map;
+}
+
+function fontSpaces(font) {
+    var subtype = nameOf(font.get("Subtype"));
+    if (subtype === "Type3") return null;
+    var toUnicode = font.get("ToUnicode");
+    var widths = glyphWidths(font, subtype);
+    var info = null;
+    if (!isMissing(toUnicode) && toUnicode.isStream()) {
+        // Eine Tabelle, an der die Regex-Maschine scheitert, nimmt nur diese
+        // Schrift aus der Bereinigung, nicht die ganze Datei
+        try {
+            if (completeSpaceMapping(toUnicode, widths)) mapped++;
+            info = spacesFromToUnicode(toUnicode);
+        } catch (e) {
+            return null;
+        }
+    } else if (subtype !== "Type0") {
+        info = spacesFromEncoding(font);
+    }
+    if (info === null) return null;
+    info.widths = widths;
+    return info;
 }
 
 // ------------------------------------------------------------ Inhaltsstrom
@@ -504,6 +719,8 @@ function applyEdits(buffer, edits) {
 
 var done = {};
 var cleaned = 0;
+var mapped = 0;     // nachgetragene Leerzeichen-Codes (Luecke in ToUnicode)
+var fontCache = {}; // Objektnummer der Schrift -> fontSpaces(), siehe fontInfo
 
 function streamKey(obj) {
     return obj.isIndirect() ? String(obj.asIndirect()) : null;
@@ -553,6 +770,6 @@ for (var p = 0; p < count; p++) {
     repairForms(resources, 0);
 }
 
-if (cleaned > 0) doc.save(output, "garbage,compress");
-print(cleaned);
+if (cleaned + mapped > 0) doc.save(output, "garbage,compress");
+print(cleaned + mapped);
 print(count);

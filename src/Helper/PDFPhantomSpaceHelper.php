@@ -28,6 +28,11 @@ use PDFToolkit\Config\Config;
  * Inhaltsströmen von Seiten und Form-XObjects; die Seiten sehen danach
  * gleich aus (gemessen: 50 Seiten pixelgleich).
  *
+ * Vorher trägt es ein Leerzeichen nach, das der ToUnicode-Tabelle fehlt,
+ * wenn deren Einträge einem festen Versatz folgen (SkyPDF: Code + 0x1D =
+ * Unicode, das Leerzeichen <0003> liegt vor dem Codebereich). Ohne den
+ * Eintrag liest MuPDF es als U+FFFD und pdf2docx verliert jede Wortgrenze.
+ *
  * Gedacht als Vorstufe für Werkzeuge, die die Textebene wörtlich nehmen
  * (PDF nach DOCX/ODT), nicht für die Datei, die der Kunde zurückbekommt.
  */
