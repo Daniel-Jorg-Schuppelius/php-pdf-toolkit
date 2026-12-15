@@ -374,12 +374,32 @@ function translate(m, tx, ty) {
     return [m[0], m[1], m[2], m[3], tx * m[0] + ty * m[2] + m[4], tx * m[1] + ty * m[3] + m[5]];
 }
 
-// Gleiche Stelle: dieselbe Matrix, Ursprung bis auf 1 % der Schriftgroesse
-function sameOrigin(a, b, size) {
+// Hoechstens dieser Anteil seines eigenen Vorschubs trennt ein einzelnes
+// Leerzeichen-Tj vom naechsten Zeichen. SkyPDF setzt im Blocksatz manche
+// Trennstelle als "<0003> Tj .24 0 TD": 0,24 pt bei einem Leerzeichen von gut
+// 3 pt (10,9 pt Arial), gemessen 15.12.2026 am Pruefungsbericht
+// ("Verantwortli chen", "insbeson dere"). Ein Wortleerzeichen rueckt um seine
+// volle Breite vor. Nur fuer ein Tj aus genau einem Leerzeichen: Leerzeichen
+// am Ende eines Textstuecks bleiben bei der genauen Regel, sonst verlor
+// "(LATE PAYMENT WARNING:  ) Tj" vor dem eng gesetzten "If" sein Wortleerzeichen
+// (Capital One, 0,69 pt bei 2,44 pt Leerzeichen).
+var PHANTOM_ADVANCE = 0.25;
+
+// Gleiche Stelle: dieselbe Matrix, Ursprung quer zur Schreibrichtung bis auf
+// 1 % der Schriftgroesse gleich, in Schreibrichtung bis auf 1 % zurueck oder
+// hoechstens PHANTOM_ADVANCE von room weiter (Vorschub eines einzelnen
+// Leerzeichen-Tj im Textraum, sonst 0)
+function sameOrigin(a, b, size, room) {
     for (var i = 0; i < 4; i++) if (Math.abs(a[i] - b[i]) > 1e-6) return false;
     var scale = Math.sqrt(Math.abs(a[0] * a[3] - a[1] * a[2])) || 1;
     var tolerance = Math.max(0.01 * Math.abs(size) * scale, 1e-3);
-    return Math.abs(a[4] - b[4]) <= tolerance && Math.abs(a[5] - b[5]) <= tolerance;
+    var length = Math.sqrt(a[0] * a[0] + a[1] * a[1]) || 1;
+    var dx = b[4] - a[4];
+    var dy = b[5] - a[5];
+    var along = (dx * a[0] + dy * a[1]) / length;
+    var across = (dy * a[0] - dx * a[1]) / length;
+    if (Math.abs(across) > tolerance) return false;
+    return along >= -tolerance && along <= Math.max(tolerance, PHANTOM_ADVANCE * room * length);
 }
 
 // Codes einer Zeichenkette nach der Codebreite der Schrift
@@ -434,7 +454,7 @@ function phantomEdits(buffer, fonts) {
     var stack = [];
     var line = [1, 0, 0, 1, 0, 0];
     var fresh = false;      // Textmatrix == Zeilenmatrix: seit der Positionierung nichts gezeigt
-    var candidate = null;   // { origin, size, edit }
+    var candidate = null;   // { origin, size, room, edit }
     for (var i = 0; i < ops.length; i++) {
         var entry = ops[i];
         var op = entry.op;
@@ -470,7 +490,7 @@ function phantomEdits(buffer, fonts) {
         if (SHOW[op]) {
             if (op === "'" || op === '"') { line = translate(line, 0, -state.leading); fresh = true; }
             if (candidate !== null) {
-                if (fresh && sameOrigin(candidate.origin, line, candidate.size)) edits.push(candidate.edit);
+                if (fresh && sameOrigin(candidate.origin, line, candidate.size, candidate.room)) edits.push(candidate.edit);
                 candidate = null;
             }
             var info = state.font === null ? null : fonts[state.font];
@@ -481,10 +501,12 @@ function phantomEdits(buffer, fonts) {
                     var keep = codes.length;
                     while (keep > 0 && info.codes[codes[keep - 1]]) keep--;
                     var moved = advance(codes, keep, info, state);
-                    if (moved !== null) {
+                    var room = keep === 0 && codes.length === 1 ? advance(codes, 1, info, state) : 0;
+                    if (moved !== null && room !== null) {
                         candidate = {
                             origin: translate(line, moved, 0),
                             size: state.size,
+                            room: room,
                             edit: keep === 0
                                 ? { start: entry.start, end: entry.end, text: "" }
                                 : { start: token.start, end: token.end, text: hexString(token.bytes.slice(0, keep * info.width)) }

@@ -110,6 +110,32 @@ final class PDFPhantomSpaceHelperTest extends BaseTestCase {
         ET
         PDF;
 
+    /**
+     * SkyPDF im Blocksatz (15.12.2026): Die Trennstelle rückt um 0,24 pt vor
+     * ("<0003> Tj .24 0 TD"), kaum ein Zehntel des Leerzeichens (3,336 pt).
+     * Danach ein Leerzeichen mit 1,5 pt Vorschub (45 %): bleibt stehen.
+     * Leerzeichen am Ende eines Textstücks bleiben bei der genauen Regel, auch
+     * wenn das nächste Wort eng folgt ("Ab  " endet bei 14,676 pt, "ver" bei
+     * 15,3 pt), wie "(LATE PAYMENT WARNING:  ) Tj" bei Capital One.
+     */
+    private const ADVANCE_CONTENT = <<<'PDF'
+        BT
+        /F1 12 Tf
+        1 0 0 1 72 620 Tm
+        (In) Tj
+        10.008 0 TD ( ) Tj
+        .24 0 TD (halts) Tj
+        25.344 0 TD ( ) Tj
+        1.5 0 TD (ver) Tj
+        ET
+        BT
+        /F1 12 Tf
+        1 0 0 1 72 600 Tm
+        (Ab  ) Tj
+        15.3 0 Td (ver) Tj
+        ET
+        PDF;
+
     /** I n h a l t s v e r: Code = Unicode - 0x1D */
     private const GAP_ENTRIES = ['002C' => '0049', '0044' => '0061', '0048' => '0065', '004B' => '0068', '004F' => '006C', '0051' => '006E', '0055' => '0072', '0056' => '0073', '0057' => '0074', '0059' => '0076'];
 
@@ -168,6 +194,19 @@ final class PDFPhantomSpaceHelperTest extends BaseTestCase {
         $this->assertTrue(PDFPhantomSpaceHelper::removePhantomSpaces($source, $output));
 
         $this->assertStringContainsString('Inhalts ver', self::mupdfText($output));
+        $this->assertSame($this->render($source, 'vorher'), $this->render($output, 'nachher'), 'Die Seite sieht gleich aus');
+    }
+
+    public function test_removes_phantoms_with_a_small_advance(): void {
+        $source = $this->pdf('vorschub.pdf', self::ADVANCE_CONTENT);
+        $this->assertStringContainsString('In halts ver', self::mupdfText($source));
+        $output = $this->workDir . '/bereinigt.pdf';
+
+        $this->assertTrue(PDFPhantomSpaceHelper::removePhantomSpaces($source, $output));
+
+        $text = self::mupdfText($output);
+        $this->assertStringContainsString('Inhalts ver', $text, 'Kleiner Vorschub: Phantom; 45 %: echtes Leerzeichen');
+        $this->assertStringContainsString('Ab ver', $text, 'Leerzeichen am Ende eines Textstücks');
         $this->assertSame($this->render($source, 'vorher'), $this->render($output, 'nachher'), 'Die Seite sieht gleich aus');
     }
 
