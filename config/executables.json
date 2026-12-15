@@ -883,6 +883,19 @@
                 "[WHAT]"
             ]
         },
+        "mutool-pdf-font-names": {
+            "path": "mutool",
+            "required": false,
+            "description": "MuPDF: namenlose Schriften (Hex-Namen wie von SkyPDF) nach ihren Breiten als Arial, Times New Roman oder Courier New benennen (data/mupdf/pdf-font-names.js)",
+            "package": "mupdf-tools",
+            "arguments": [
+                "run",
+                "[SCRIPT]",
+                "[LIB]",
+                "[INPUT]",
+                "[OUTPUT]"
+            ]
+        },
         "mutool-pdf-phantom-spaces": {
             "path": "mutool",
             "required": false,
