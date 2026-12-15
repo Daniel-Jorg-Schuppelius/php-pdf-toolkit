@@ -375,20 +375,20 @@ function translate(m, tx, ty) {
 }
 
 // Hoechstens dieser Anteil seines eigenen Vorschubs trennt ein einzelnes
-// Leerzeichen-Tj vom naechsten Zeichen. SkyPDF setzt im Blocksatz manche
-// Trennstelle als "<0003> Tj .24 0 TD": 0,24 pt bei einem Leerzeichen von gut
-// 3 pt (10,9 pt Arial), gemessen 15.12.2026 am Pruefungsbericht
-// ("Verantwortli chen", "insbeson dere"). Ein Wortleerzeichen rueckt um seine
-// volle Breite vor. Nur fuer ein Tj aus genau einem Leerzeichen: Leerzeichen
+// Leerzeichen-Tj vom naechsten Zeichen, vor oder zurueck. SkyPDF setzt im
+// Blocksatz manche Trennstelle als "<0003> Tj .24 0 TD" oder "-.24 0 TD":
+// 0,24 pt bei einem Leerzeichen von gut 3 pt (10,9 pt Arial), gemessen
+// 15.12.2026 am Pruefungsbericht ("Verantwortli chen", "Ver moegens"). Ein
+// Wortleerzeichen rueckt um seine volle Breite vor. Nur fuer ein Tj aus genau einem Leerzeichen: Leerzeichen
 // am Ende eines Textstuecks bleiben bei der genauen Regel, sonst verlor
 // "(LATE PAYMENT WARNING:  ) Tj" vor dem eng gesetzten "If" sein Wortleerzeichen
 // (Capital One, 0,69 pt bei 2,44 pt Leerzeichen).
 var PHANTOM_ADVANCE = 0.25;
 
 // Gleiche Stelle: dieselbe Matrix, Ursprung quer zur Schreibrichtung bis auf
-// 1 % der Schriftgroesse gleich, in Schreibrichtung bis auf 1 % zurueck oder
-// hoechstens PHANTOM_ADVANCE von room weiter (Vorschub eines einzelnen
-// Leerzeichen-Tj im Textraum, sonst 0)
+// 1 % der Schriftgroesse gleich, in Schreibrichtung bis auf 1 % oder hoechstens
+// PHANTOM_ADVANCE von room (Vorschub eines einzelnen Leerzeichen-Tj im
+// Textraum, sonst 0)
 function sameOrigin(a, b, size, room) {
     for (var i = 0; i < 4; i++) if (Math.abs(a[i] - b[i]) > 1e-6) return false;
     var scale = Math.sqrt(Math.abs(a[0] * a[3] - a[1] * a[2])) || 1;
@@ -399,7 +399,7 @@ function sameOrigin(a, b, size, room) {
     var along = (dx * a[0] + dy * a[1]) / length;
     var across = (dy * a[0] - dx * a[1]) / length;
     if (Math.abs(across) > tolerance) return false;
-    return along >= -tolerance && along <= Math.max(tolerance, PHANTOM_ADVANCE * room * length);
+    return Math.abs(along) <= Math.max(tolerance, PHANTOM_ADVANCE * room * length);
 }
 
 // Codes einer Zeichenkette nach der Codebreite der Schrift

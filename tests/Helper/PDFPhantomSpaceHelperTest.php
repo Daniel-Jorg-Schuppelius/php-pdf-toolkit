@@ -112,8 +112,9 @@ final class PDFPhantomSpaceHelperTest extends BaseTestCase {
 
     /**
      * SkyPDF im Blocksatz (15.12.2026): Die Trennstelle rückt um 0,24 pt vor
-     * ("<0003> Tj .24 0 TD"), kaum ein Zehntel des Leerzeichens (3,336 pt).
-     * Danach ein Leerzeichen mit 1,5 pt Vorschub (45 %): bleibt stehen.
+     * oder zurück ("<0003> Tj .24 0 TD", "-.24 0 TD"), kaum ein Zehntel des
+     * Leerzeichens (3,336 pt). Ein Leerzeichen mit 1,5 pt Vorschub (45 %)
+     * bleibt stehen.
      * Leerzeichen am Ende eines Textstücks bleiben bei der genauen Regel, auch
      * wenn das nächste Wort eng folgt ("Ab  " endet bei 14,676 pt, "ver" bei
      * 15,3 pt), wie "(LATE PAYMENT WARNING:  ) Tj" bei Capital One.
@@ -127,6 +128,13 @@ final class PDFPhantomSpaceHelperTest extends BaseTestCase {
         .24 0 TD (halts) Tj
         25.344 0 TD ( ) Tj
         1.5 0 TD (ver) Tj
+        ET
+        BT
+        /F1 12 Tf
+        1 0 0 1 72 610 Tm
+        (Ana) Tj
+        21.348 0 TD ( ) Tj
+        -.24 0 TD (lyse) Tj
         ET
         BT
         /F1 12 Tf
@@ -206,6 +214,7 @@ final class PDFPhantomSpaceHelperTest extends BaseTestCase {
 
         $text = self::mupdfText($output);
         $this->assertStringContainsString('Inhalts ver', $text, 'Kleiner Vorschub: Phantom; 45 %: echtes Leerzeichen');
+        $this->assertStringContainsString('Analyse', $text, 'Kleiner Rückschritt: Phantom');
         $this->assertStringContainsString('Ab ver', $text, 'Leerzeichen am Ende eines Textstücks');
         $this->assertSame($this->render($source, 'vorher'), $this->render($output, 'nachher'), 'Die Seite sieht gleich aus');
     }
