@@ -270,6 +270,21 @@ final class PDFTextProviderTest extends BaseTestCase {
         $this->assertEmpty($provider->cachedVariants());
     }
 
+    public function test_cached_texts_return_what_was_read_in_order(): void {
+        $provider = new PDFTextProvider(self::SAMPLE_PDF, 'Erste Lesung');
+        $provider->rawText();
+
+        $texts = $provider->cachedTexts();
+
+        $this->assertSame('default', array_key_first($texts));
+        $this->assertSame('Erste Lesung', $texts['default']);
+        $this->assertSame(array_keys($texts), array_values(array_filter($provider->cachedVariants(), static fn (string $key): bool => $provider->textLength($key) !== null)));
+    }
+
+    public function test_cached_texts_empty_without_reading(): void {
+        $this->assertSame([], (new PDFTextProvider(self::SAMPLE_PDF))->cachedTexts());
+    }
+
     // ========================================================================
     // textLength() / lineCount()
     // ========================================================================

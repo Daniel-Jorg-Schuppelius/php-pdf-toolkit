@@ -607,6 +607,18 @@ final class PDFTextProvider {
     }
 
     /**
+     * Alle schon gelesenen Texte in der Reihenfolge ihrer Extraktion, ohne
+     * leere Ergebnisse. Triggert KEINE neue Extraktion: Wer nach einem
+     * gescheiterten Lesen wissen will, was gelesen wurde (Fehlerauszug),
+     * bekommt genau das, ohne die Texterkennung erneut laufen zu lassen.
+     *
+     * @return array<string, string> Cache-Key => Text
+     */
+    public function cachedTexts(): array {
+        return array_filter($this->textCache, static fn (?string $text): bool => $text !== null);
+    }
+
+    /**
      * Textlänge (Zeichen) für eine bestimmte Variante.
      *
      * Gibt null zurück wenn die Variante nicht gecacht oder leer ist.
