@@ -16,8 +16,9 @@ use CommonToolkit\Helper\Data\JsonHelper;
 use CommonToolkit\Helper\FileSystem\File;
 use ERRORToolkit\Traits\ErrorLog;
 use InvalidArgumentException;
-use PDFToolkit\Entities\{CipherMap, GlyphLayerResult, PDFDocument, WordBox};
+use PDFToolkit\Entities\{CipherMap, GlyphLayerResult, PDFDocument, PDFReadings, WordBox};
 use PDFToolkit\Enums\{PDFReaderType, PDFTextVariant};
+use PDFToolkit\Exceptions\MissingReadingException;
 use PDFToolkit\Readers\TesseractReader;
 use PDFToolkit\Registries\PDFReaderRegistry;
 
@@ -39,6 +40,11 @@ use PDFToolkit\Registries\PDFReaderRegistry;
  *     // Mit PDFDocument vom Detector (vermeidet redundante Extraktion):
  *     $provider = new PDFTextProvider($pdfPath, $pdfDocument);
  *     $reader   = $provider->usedReader();      // Kein Re-Extract nötig
+ *
+ * Mitschnitt und Wiedergabe (seit 0.38.0): {@see readings()} gibt heraus, was
+ * gelesen wurde; {@see fromReadings()} baut daraus einen Provider, der die
+ * Datei nie liest und bei einer fehlenden Lesung abbricht
+ * ({@see MissingReadingException}).
  */
 final class PDFTextProvider {
     use ErrorLog;
@@ -57,6 +63,15 @@ final class PDFTextProvider {
 
     /** @var list<WordBox>|null Wortboxen (seit 0.27.0), einmal je Provider ermittelt */
     private ?array $wordBoxCache = null;
+
+    /** Aus Lesungen gebaut ({@see fromReadings()}): liest nie, eine fehlende Lesung wirft. */
+    private bool $replay = false;
+
+    /** @var array{glyphsSeen: int, glyphsMapped: int, consistency: float, learnCoverage: float, spaceChar: ?string}|null Statistik der Cipher-Map aus dem Mitschnitt */
+    private ?array $replayCipherMapStats = null;
+
+    /** @var array{glyphs: int, unnamed: int, unnamedShare: float}|null Statistik der Glyphennamen-Ebene aus dem Mitschnitt */
+    private ?array $replayGlyphLayerStats = null;
 
     /**
      * @param string $pdfPath Pfad zur PDF-Datei
@@ -91,6 +106,47 @@ final class PDFTextProvider {
         } else {
             $this->logDebug("PDFTextProvider initialisiert ohne Initialtext für: {$this->pdfPath}");
         }
+    }
+
+    /**
+     * Ein Provider aus mitgeschnittenen Lesungen ({@see readings()}). Er liest
+     * die Datei nie: Jede Lesung, die nicht im Mitschnitt steht, wirft eine
+     * {@see MissingReadingException}. Die Datei muss trotzdem eine gültige PDF
+     * sein (ein Platzhalter genügt), damit Aufrufer, die den Pfad prüfen,
+     * denselben Weg gehen wie mit dem Original.
+     */
+    public static function fromReadings(string $pdfPath, PDFReadings $readings): self {
+        $provider = new self($pdfPath);
+        $provider->replay = true;
+        $provider->textCache = $readings->texts;
+        foreach ($readings->documents as $key => $document) {
+            $provider->documentCache[$key] = PDFDocument::fromArray($document->toArray(), $pdfPath);
+        }
+        $provider->wordBoxCache = $readings->wordBoxes;
+        $provider->replayCipherMapStats = $readings->cipherMapStats;
+        $provider->replayGlyphLayerStats = $readings->glyphLayerStats;
+
+        return $provider;
+    }
+
+    /**
+     * Alles, was dieser Provider von der Datei gelesen hat, ohne neue
+     * Extraktion: Texte samt leerer Ergebnisse, Dokumente, Wortboxen und die
+     * Statistik der Glyphen-Ebenen.
+     */
+    public function readings(): PDFReadings {
+        return new PDFReadings(
+            texts: $this->textCache,
+            documents: $this->documentCache,
+            wordBoxes: $this->wordBoxCache,
+            cipherMapStats: $this->cipherMapStats(),
+            glyphLayerStats: $this->glyphLayerStats(),
+        );
+    }
+
+    /** Aus Lesungen gebaut ({@see fromReadings()})? */
+    public function isReplay(): bool {
+        return $this->replay;
     }
 
     /**
@@ -193,6 +249,7 @@ final class PDFTextProvider {
             return $this->textCache[$key];
         }
 
+        $this->assertNotReplay($key);
         $text = PDFBboxLayoutHelper::rowAlignedText($this->pdfPath);
         $this->textCache[$key] = trim($text) !== '' ? $text : null;
 
@@ -225,6 +282,7 @@ final class PDFTextProvider {
             return $this->textCache[$key];
         }
 
+        $this->assertNotReplay($key);
         $text = PDFBboxLayoutHelper::ocrRowAlignedText($this->pdfPath, $language, $dpi, $psm);
         $this->textCache[$key] = trim($text) !== '' ? $text : null;
 
@@ -246,6 +304,7 @@ final class PDFTextProvider {
         if ($this->wordBoxCache !== null) {
             return $this->wordBoxCache;
         }
+        $this->assertNotReplay('word-boxes');
         $boxes = $this->isScanned() ? [] : PDFWordBoxHelper::fromTextLayer($this->pdfPath);
         if ($boxes === []) {
             $settings = TesseractReader::ocrSettings();
@@ -305,6 +364,7 @@ final class PDFTextProvider {
             return $this->textCache[$key];
         }
 
+        $this->assertNotReplay($key);
         $text = null;
         // Gelernt UND dekodiert wird auf dem bbox-Text: Nur dort stehen die
         // Zeichen in korrekter Reihenfolge. Der raw-/layout-Text vertauscht an
@@ -329,7 +389,7 @@ final class PDFTextProvider {
      * @return array{glyphsSeen: int, glyphsMapped: int, consistency: float, learnCoverage: float, spaceChar: ?string}|null
      */
     public function cipherMapStats(): ?array {
-        return $this->cipherMap?->stats();
+        return $this->cipherMap?->stats() ?? $this->replayCipherMapStats;
     }
 
     /**
@@ -353,6 +413,7 @@ final class PDFTextProvider {
             return $this->textCache[$key];
         }
 
+        $this->assertNotReplay($key);
         $this->glyphLayer = GlyphNameLayer::build($this->pdfPath);
 
         return $this->textCache[$key] = $this->glyphLayer?->text;
@@ -364,7 +425,7 @@ final class PDFTextProvider {
      * @return array{glyphs: int, unnamed: int, unnamedShare: float}|null
      */
     public function glyphLayerStats(): ?array {
-        return $this->glyphLayer?->stats();
+        return $this->glyphLayer?->stats() ?? $this->replayGlyphLayerStats;
     }
 
     /**
@@ -462,11 +523,14 @@ final class PDFTextProvider {
             $key .= ':lang=' . $options['language'];
         }
 
-        if (isset($this->textCache[$key])) {
+        // Ein leeres Ergebnis liest der Provider sonst erneut; im Mitschnitt
+        // ist es eine Lesung wie jede andere.
+        if (isset($this->textCache[$key]) || ($this->replay && array_key_exists($key, $this->textCache))) {
             return $this->textCache[$key];
         }
 
         if ($exclusive) {
+            $this->assertNotReplay($key);
             // Direkt den Reader ansprechen ohne Fallback
             $registry = PDFReaderRegistry::getInstance();
             $readerInstance = $registry->getByType($reader);
@@ -506,6 +570,7 @@ final class PDFTextProvider {
             return $this->documentCache[$key];
         }
 
+        $this->assertNotReplay($key);
         $registry = PDFReaderRegistry::getInstance();
         $textOnly = $options['textOnly'] ?? false;
 
@@ -540,6 +605,7 @@ final class PDFTextProvider {
      * textByReader()-Aufrufe sofort aus dem Cache bedient werden.
      */
     public function extractAll(): PDFDocument {
+        $this->assertNotReplay('extract-all');
         $this->logInfo("Extrahiere mit allen Readern: {$this->pdfPath}");
         $registry = PDFReaderRegistry::getInstance();
         $doc = $registry->extractAllText($this->pdfPath);
@@ -584,6 +650,9 @@ final class PDFTextProvider {
         $this->textCache = [];
         $this->documentCache = [];
         $this->cipherMap = null;
+        $this->glyphLayer = null;
+        $this->replayCipherMapStats = null;
+        $this->replayGlyphLayerStats = null;
         $this->logDebug("Cache geleert ({$variants} Text-Varianten, {$documents} Dokumente): {$this->pdfPath}");
     }
 
@@ -663,6 +732,7 @@ final class PDFTextProvider {
             return $this->textCache[$key];
         }
 
+        $this->assertNotReplay($key);
         $this->logInfo("Extrahiere Text (Variante '{$key}') für: {$this->pdfPath}");
         $doc = $this->document($options);
 
@@ -682,6 +752,17 @@ final class PDFTextProvider {
         }
 
         return $this->textCache[$key];
+    }
+
+    /**
+     * Ein Provider aus Lesungen liest nie: Was nicht mitgeschnitten ist, fehlt.
+     *
+     * @throws MissingReadingException
+     */
+    private function assertNotReplay(string $reading): void {
+        if ($this->replay) {
+            throw new MissingReadingException($reading, $this->pdfPath);
+        }
     }
 
     /**

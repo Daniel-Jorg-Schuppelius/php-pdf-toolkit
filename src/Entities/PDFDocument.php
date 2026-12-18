@@ -288,4 +288,49 @@ CSS;
             array_merge($this->alternatives, $additionalAlternatives)
         );
     }
+
+    /**
+     * Das Dokument als Array, ohne den Pfad der Quelle: Wer Lesungen ablegt
+     * (Prüfbestand, Fehlerauszug), legt nicht den Namen der Datei mit ab.
+     * {@see fromArray()} setzt einen Pfad wieder ein.
+     *
+     * @return array{text: ?string, reader: ?string, isScanned: bool, metadata: array<string, mixed>, alternatives: array<string, array{text: ?string, isScanned: bool}>}
+     */
+    public function toArray(): array {
+        return [
+            'text' => $this->text,
+            'reader' => $this->reader?->value,
+            'isScanned' => $this->isScanned,
+            'metadata' => $this->metadata,
+            'alternatives' => $this->alternatives,
+        ];
+    }
+
+    /**
+     * Gegenstück zu {@see toArray()}. Ein unbekannter Reader wird zu null, wie
+     * bei einem Ergebnis ohne Reader.
+     *
+     * @param array<string, mixed> $data
+     */
+    public static function fromArray(array $data, string $sourcePath): self {
+        $alternatives = [];
+        foreach (is_array($data['alternatives'] ?? null) ? $data['alternatives'] : [] as $reader => $alternative) {
+            if (!is_array($alternative)) {
+                continue;
+            }
+            $alternatives[(string) $reader] = [
+                'text' => isset($alternative['text']) ? (string) $alternative['text'] : null,
+                'isScanned' => (bool) ($alternative['isScanned'] ?? false),
+            ];
+        }
+
+        return new self(
+            text: isset($data['text']) ? (string) $data['text'] : null,
+            reader: is_string($data['reader'] ?? null) ? PDFReaderType::tryFrom($data['reader']) : null,
+            isScanned: (bool) ($data['isScanned'] ?? false),
+            sourcePath: $sourcePath,
+            metadata: is_array($data['metadata'] ?? null) ? $data['metadata'] : [],
+            alternatives: $alternatives,
+        );
+    }
 }

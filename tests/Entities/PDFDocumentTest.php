@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace Tests\Entities;
 
 use PDFToolkit\Entities\PDFDocument;
+use PDFToolkit\Enums\PDFReaderType;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Contracts\{BaseTestCase, PcreLimitProbe};
 
@@ -48,6 +49,37 @@ final class PDFDocumentTest extends BaseTestCase {
 
         $this->assertNull($probe['class'], (string) $probe['message']);
         $this->assertSame(4, $probe['result']);
+    }
+
+    public function test_als_array_ohne_pfad_und_zurueck(): void {
+        $document = new PDFDocument(
+            text: "Kontoauszug\nSaldo 1,00",
+            reader: PDFReaderType::Pdftotext,
+            isScanned: false,
+            sourcePath: '/kunde/geheim/auszug.pdf',
+            metadata: ['selectiveOcr' => true, 'lowQualityPages' => [2]],
+            alternatives: [PDFReaderType::Tesseract->value => ['text' => 'Kontoauszug', 'isScanned' => true]],
+        );
+
+        $array = $document->toArray();
+        $this->assertArrayNotHasKey('sourcePath', $array);
+        $this->assertStringNotContainsString('geheim', json_encode($array, JSON_THROW_ON_ERROR));
+
+        $back = PDFDocument::fromArray(json_decode(json_encode($array, JSON_THROW_ON_ERROR), true), '/platzhalter.pdf');
+        $this->assertSame('/platzhalter.pdf', $back->sourcePath);
+        $this->assertSame($document->text, $back->text);
+        $this->assertSame(PDFReaderType::Pdftotext, $back->reader);
+        $this->assertSame($document->metadata, $back->metadata);
+        $this->assertSame($document->alternatives, $back->alternatives);
+        $this->assertSame($document->getBestResult(), $back->getBestResult());
+    }
+
+    public function test_unbekannter_reader_wird_null(): void {
+        $back = PDFDocument::fromArray(['text' => 'x', 'reader' => 'gibt-es-nicht', 'isScanned' => true], '/p.pdf');
+
+        $this->assertNull($back->reader);
+        $this->assertTrue($back->isScanned);
+        $this->assertSame([], $back->alternatives);
     }
 
     private function document(?string $text): PDFDocument {

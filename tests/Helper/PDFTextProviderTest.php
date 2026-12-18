@@ -16,8 +16,9 @@ use ERRORToolkit\Factories\ConsoleLoggerFactory;
 use ERRORToolkit\LoggerRegistry;
 use InvalidArgumentException;
 use PDFToolkit\Config\Config;
-use PDFToolkit\Entities\PDFDocument;
+use PDFToolkit\Entities\{PDFDocument, PDFReadings, WordBox};
 use PDFToolkit\Enums\{PDFReaderType, PDFTextVariant};
+use PDFToolkit\Exceptions\MissingReadingException;
 use PDFToolkit\Helper\PDFTextProvider;
 use Psr\Log\AbstractLogger;
 use Stringable;
@@ -381,5 +382,98 @@ final class PDFTextProviderTest extends BaseTestCase {
             $this->assertLessThanOrEqual(1.0, max($box->x + $box->w, $box->y + $box->h));
         }
         $this->assertSame($boxes, $provider->wordBoxes(), 'zweiter Aufruf kommt aus dem Cache');
+    }
+
+    // ========================================================================
+    // Mitschnitt und Wiedergabe (seit 0.38.0)
+    // ========================================================================
+
+    public function test_aus_lesungen_gebaut_liefert_genau_den_mitschnitt(): void {
+        $provider = PDFTextProvider::fromReadings(self::SAMPLE_PDF, new PDFReadings(
+            texts: [PDFTextVariant::Raw->value => 'Rohtext', PDFTextVariant::RowAligned->value => null, 'reader:pdftotext:exclusive' => null],
+            documents: ['doc' => new PDFDocument('Rohtext', PDFReaderType::Pdftotext, true, '/original.pdf')],
+            wordBoxes: [new WordBox(1, 0.1, 0.2, 0.3, 0.04, 'Saldo')],
+            cipherMapStats: ['glyphsSeen' => 3, 'glyphsMapped' => 3, 'consistency' => 1.0, 'learnCoverage' => 0.9, 'spaceChar' => null],
+        ));
+
+        $this->assertTrue($provider->isReplay());
+        $this->assertSame('Rohtext', $provider->rawText());
+        $this->assertNull($provider->rowAlignedText(), 'ein leeres Ergebnis ist eine Lesung, keine Lücke');
+        $this->assertNull($provider->textByReader(PDFReaderType::Pdftotext, true));
+        $this->assertTrue($provider->isScanned());
+        $this->assertSame(PDFReaderType::Pdftotext, $provider->usedReader());
+        $this->assertSame(self::SAMPLE_PDF, $provider->document()->sourcePath, 'Dokumente zeigen auf den Platzhalter');
+        $this->assertSame('Saldo', $provider->wordBoxes()[0]->text);
+        $this->assertSame(3, $provider->cipherMapStats()['glyphsSeen'] ?? null);
+    }
+
+    /** @return array<string, array{0: callable(PDFTextProvider): mixed, 1: string}> */
+    public static function fehlendeLesungen(): array {
+        return [
+            'Layout' => [static fn (PDFTextProvider $p): mixed => $p->layoutText(), 'layout'],
+            'Standard' => [static fn (PDFTextProvider $p): mixed => $p->text(), 'default'],
+            'OCR' => [static fn (PDFTextProvider $p): mixed => $p->ocrText('deu'), 'ocr:deu'],
+            'OCR zeilentreu' => [static fn (PDFTextProvider $p): mixed => $p->ocrRowAlignedText('deu', 6), 'ocr-rowaligned:deu:psm6'],
+            'Glyphennamen' => [static fn (PDFTextProvider $p): mixed => $p->glyphNameText(), 'glyph-names'],
+            'Entziffert' => [static fn (PDFTextProvider $p): mixed => $p->decodedLayerText('deu'), 'decoded-layer:deu'],
+            'Reader' => [static fn (PDFTextProvider $p): mixed => $p->textByReader(PDFReaderType::Pdftotext), 'reader:pdftotext'],
+            'Dokument' => [static fn (PDFTextProvider $p): mixed => $p->isScanned(), 'doc'],
+            'Wortboxen' => [static fn (PDFTextProvider $p): mixed => $p->wordBoxes(), 'word-boxes'],
+            'Alles' => [static fn (PDFTextProvider $p): mixed => $p->extractAll(), 'extract-all'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('fehlendeLesungen')]
+    public function test_fehlende_lesung_bricht_ab_statt_zu_lesen(callable $read, string $reading): void {
+        $provider = PDFTextProvider::fromReadings(self::SAMPLE_PDF, new PDFReadings(texts: [PDFTextVariant::Raw->value => 'Rohtext']));
+
+        try {
+            $read($provider);
+            $this->fail("Lesung '{$reading}' hätte abbrechen müssen");
+        } catch (MissingReadingException $e) {
+            $this->assertSame($reading, $e->reading);
+        }
+    }
+
+    public function test_lesungen_ueberstehen_json_ohne_pfad(): void {
+        $readings = new PDFReadings(
+            texts: ['raw' => "Zeile 1\nZeile 2", 'rowaligned' => null],
+            documents: ['doc:textonly' => new PDFDocument('Zeile 1', PDFReaderType::Pdftotext, false, '/kunde/auszug.pdf', ['selectiveOcr' => false])],
+            wordBoxes: [new WordBox(2, 0.5, 0.5, 0.1, 0.02, 'Betrag', 91.5)],
+            glyphLayerStats: ['glyphs' => 10, 'unnamed' => 0, 'unnamedShare' => 0.0],
+        );
+
+        // JSON_PRESERVE_ZERO_FRACTION: ein Anteil 0.0 bleibt eine Kommazahl
+        $json = json_encode($readings->toArray(), JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
+        $this->assertStringNotContainsString('kunde', $json);
+        $back = PDFReadings::fromArray(json_decode($json, true), '/platzhalter.pdf');
+
+        $this->assertSame($readings->texts, $back->texts, 'null bleibt null');
+        $this->assertSame('/platzhalter.pdf', $back->documents['doc:textonly']->sourcePath);
+        $this->assertSame('Zeile 1', $back->documents['doc:textonly']->text);
+        $this->assertEquals($readings->wordBoxes, $back->wordBoxes);
+        $this->assertSame($readings->glyphLayerStats, $back->glyphLayerStats);
+        $this->assertNull($back->cipherMapStats);
+        $this->assertNull(PDFReadings::fromArray(['glyphLayerStats' => ['glyphs' => 1]], '/p.pdf')->glyphLayerStats, 'unvollständige Statistik gilt nicht');
+        $this->assertFalse($back->isEmpty());
+        $this->assertTrue((new PDFReadings)->isEmpty());
+    }
+
+    public function test_mitschnitt_einer_echten_pdf_wird_ohne_lesen_wiedergegeben(): void {
+        if (Config::getInstance()->getShellExecutable('pdftotext') === null) {
+            $this->markTestSkipped('pdftotext nicht verfügbar.');
+        }
+        $original = new PDFTextProvider(self::SAMPLE_PDF);
+        $raw = $original->rawText();
+        $layout = $original->layoutText();
+        $this->assertNotNull($raw);
+
+        $json = json_encode($original->readings()->toArray(), JSON_THROW_ON_ERROR);
+        $replay = PDFTextProvider::fromReadings(self::SAMPLE_PDF, PDFReadings::fromArray(json_decode($json, true), self::SAMPLE_PDF));
+
+        $this->assertSame($raw, $replay->rawText());
+        $this->assertSame($layout, $replay->layoutText());
+        $this->expectException(MissingReadingException::class);
+        $replay->rowAlignedText();
     }
 }
