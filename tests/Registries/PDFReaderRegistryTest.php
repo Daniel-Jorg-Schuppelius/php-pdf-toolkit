@@ -87,6 +87,25 @@ final class PDFReaderRegistryTest extends BaseTestCase {
         $this->assertFalse($doc->isScanned, 'Text-PDF sollte nicht als gescannt markiert sein');
     }
 
+    public function test_text_pdf_without_extension_is_read_from_the_text_layer(): void {
+        if (!file_exists(self::SAMPLE_PDF)) {
+            $this->markTestSkipped('Sample PDF nicht vorhanden: ' . self::SAMPLE_PDF);
+        }
+        // Wie ein Upload: Temp-Datei ohne Endung; früher als Scan in die OCR.
+        $tempFile = tempnam(sys_get_temp_dir(), 'php');
+        copy(self::SAMPLE_PDF, $tempFile);
+
+        try {
+            $doc = PDFReaderRegistry::getInstance()->extractText($tempFile);
+
+            $this->assertSame(PDFReaderType::Pdftotext, $doc->reader);
+            $this->assertFalse($doc->isScanned);
+            $this->assertStringContainsString('PHP PDF Toolkit Test Document', (string) $doc->text);
+        } finally {
+            unlink($tempFile);
+        }
+    }
+
     public function test_extract_text_contains_expected_content(): void {
         if (!file_exists(self::SAMPLE_PDF)) {
             $this->markTestSkipped('Sample PDF nicht vorhanden: ' . self::SAMPLE_PDF);

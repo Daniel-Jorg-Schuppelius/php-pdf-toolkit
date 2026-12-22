@@ -41,6 +41,22 @@ final class PDFHelperTest extends BaseTestCase {
         unlink($tempFile);
     }
 
+    public function test_pdf_without_extension_is_valid_and_has_text(): void {
+        if (!file_exists(self::SAMPLE_PDF)) {
+            $this->markTestSkipped('Sample PDF nicht vorhanden');
+        }
+        // Wie ein Upload: Temp-Datei ohne Endung.
+        $tempFile = tempnam(sys_get_temp_dir(), 'php');
+        copy(self::SAMPLE_PDF, $tempFile);
+
+        try {
+            $this->assertTrue(PDFHelper::isValidPdf($tempFile));
+            $this->assertTrue(PDFHelper::hasEmbeddedText($tempFile));
+        } finally {
+            unlink($tempFile);
+        }
+    }
+
     public function test_get_pdf_version_returns_version(): void {
         if (!file_exists(self::SAMPLE_PDF)) {
             $this->markTestSkipped('Sample PDF nicht vorhanden');

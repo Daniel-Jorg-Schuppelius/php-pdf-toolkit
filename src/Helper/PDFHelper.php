@@ -79,14 +79,11 @@ final class PDFHelper {
     }
 
     /**
-     * Prüft ob eine Datei ein gültiges PDF ist.
+     * Prüft ob eine Datei ein gültiges PDF ist — am Kopf, nicht an der Endung:
+     * Ein Upload liegt ohne Endung (`/tmp/phpXXXXXX`) und galt sonst als Scan.
      */
     public static function isValidPdf(string $filePath): bool {
         if (!File::exists($filePath) || !File::isReadable($filePath)) {
-            return false;
-        }
-
-        if (!File::isExtension($filePath, ['.pdf'])) {
             return false;
         }
 
