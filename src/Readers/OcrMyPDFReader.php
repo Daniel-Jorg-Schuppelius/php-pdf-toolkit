@@ -80,6 +80,8 @@ final class OcrMyPDFReader implements PDFReaderInterface {
 
     /**
      * @param array<string, mixed> $options
+     * @return string|null Text; '' = gelesen, aber (fast) keine Schrift; null = gescheitert,
+     *                     auch wenn es nur eine Seite traf (kein Teilergebnis)
      */
     public function extractText(string $pdfPath, array $options = []): ?string {
         if (!$this->isAvailable()) {
@@ -104,7 +106,7 @@ final class OcrMyPDFReader implements PDFReaderInterface {
 
         $text = $this->extractWithSettings($pdfPath, $language, $psm, $forceOcr);
 
-        if ($text === null || !$qualityCheck) {
+        if ($text === null || $text === '' || !$qualityCheck) {
             return $text;
         }
 
@@ -164,7 +166,13 @@ final class OcrMyPDFReader implements PDFReaderInterface {
         try {
             // Sidecar-Modus bevorzugen (direkter Text ohne erneutes pdftotext).
             $useSidecar = $this->config->isExecutableAvailable($forceOcr ? 'ocrmypdf-force-sidecar' : 'ocrmypdf-sidecar');
-            if (!PDFOcrHelper::makeSearchable($pdfPath, $tempPdf, $forceOcr, $language, $psm, $useSidecar ? $tempTxt : null)) {
+            $skipped = null;
+            if (!PDFOcrHelper::makeSearchable($pdfPath, $tempPdf, $forceOcr, $language, $psm, $useSidecar ? $tempTxt : null, skippedPages: $skipped)) {
+                return null;
+            }
+            if ($skipped !== null && $skipped !== []) {
+                // Wie beim TesseractReader: eine fehlende Seite ist kein Ergebnis
+                $this->logWarning('ocrmypdf hat Seite ' . PDFOcrHelper::pageList($skipped) . " übersprungen, kein Teilergebnis für: $pdfPath");
                 return null;
             }
 
@@ -173,9 +181,9 @@ final class OcrMyPDFReader implements PDFReaderInterface {
                 $text = File::read($tempTxt);
                 // ocrmypdf schreibt "[OCR skipped on page(s) ...]" bei --skip-text (Text-PDFs)
                 // Diese Marker entfernen, damit nur echter OCR-Text validiert wird
-                $cleanedText = preg_replace('/\[OCR skipped on page\(s\) [0-9, -]+\]\s*/', '', $text);
+                $cleanedText = (string) preg_replace('/\[OCR skipped on page(?:\(s\))? [0-9, -]+\]\s*/', '', $text);
                 $validated = $this->validateExtractedText($cleanedText, $pdfPath, "sidecar PSM=$psm");
-                if ($validated !== null) {
+                if ($validated !== '') {
                     return $validated;
                 }
                 // Sidecar zu wenig Text (z.B. --skip-text bei Text-PDF) -> pdftotext-Fallback
@@ -210,13 +218,13 @@ final class OcrMyPDFReader implements PDFReaderInterface {
     }
 
     /**
-     * Validiert den extrahierten Text (Mindestlänge).
+     * Validiert den extrahierten Text (Mindestlänge); zu wenig zählt als kein Text ('').
      */
-    private function validateExtractedText(string $text, string $pdfPath, string $mode): ?string {
+    private function validateExtractedText(string $text, string $pdfPath, string $mode): string {
         $trimmed = preg_replace('/\s+/', '', $text);
         if (strlen($trimmed) < 10) {
             $this->logDebug("ocrmypdf ($mode) extracted too little text from: $pdfPath");
-            return null;
+            return '';
         }
 
         return $this->logDebugAndReturn($text, "ocrmypdf ($mode) successfully extracted " . strlen($text) . " chars from: $pdfPath");

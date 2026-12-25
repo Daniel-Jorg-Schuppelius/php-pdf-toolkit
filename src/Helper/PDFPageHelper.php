@@ -16,6 +16,7 @@ use CommonToolkit\Helper\FileSystem\{File, Folder};
 use CommonToolkit\Helper\{Platform, Shell};
 use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Config\Config;
+use PDFToolkit\Enums\PdfToolNote;
 
 /**
  * Seiten einer PDF anordnen, drehen, auf Blätter legen, stempeln und als
@@ -23,8 +24,8 @@ use PDFToolkit\Config\Config;
  *
  * Anordnen, Drehen, Seiten pro Blatt und Stempel laufen über MuPDF-Skripte
  * (data/mupdf/*.js, mutool run): Die Seiten behalten ihren Inhaltsstrom,
- * nichts wird gerendert, Text bleibt Text. Die Skripte laufen mit MuPDF 1.17,
- * 1.21 und 1.25. Bilder und Miniaturen liefert pdftoppm, unter der
+ * nichts wird gerendert, Text bleibt Text. Die Skripte laufen mit MuPDF 1.17
+ * bis 1.27. Bilder und Miniaturen liefert pdftoppm, unter der
  * Pixelgrenze von {@see RasterLimit}.
  */
 final class PDFPageHelper {
@@ -68,16 +69,24 @@ final class PDFPageHelper {
 
     /**
      * Ordnet die Seiten neu: Reihenfolge, Drehung je Seite, Weglassen,
-     * Verdoppeln und leere Seiten in einem Schritt. Nicht genannte Seiten
-     * fallen weg.
+     * Verdoppeln und leere Seiten in einem Schritt.
+     *
+     * Nicht genannte Seiten fallen ganz weg: mit Inhalt, Anmerkungen,
+     * Feldwerten, Lesezeichen und Strukturbaum. Das Skript sieht an der
+     * geschriebenen Datei nach und scheitert, wenn etwas davon übrig ist. Die
+     * verbliebenen Seiten behalten ihre Objekte, Lesezeichen und Verknüpfungen
+     * auf sie gelten weiter.
      *
      * @param string $inputPath Pfad zur Quell-PDF
      * @param string $outputPath Pfad zur Ziel-PDF
      * @param list<array{page: int, rotate?: int}> $sequence Zielseiten in ihrer Reihenfolge:
      *        Quellseite (1-basiert; 0 = leere Seite wie die davor) und Drehung in Grad, die zur bestehenden hinzukommt
+     * @param list<PdfToolNote>|null $notes Hinweise zum Ergebnis
+     * @param-out list<PdfToolNote> $notes
      * @return int|null Seitenzahl des Ergebnisses, null bei Fehler
      */
-    public static function arrange(string $inputPath, string $outputPath, array $sequence): ?int {
+    public static function arrange(string $inputPath, string $outputPath, array $sequence, ?array &$notes = null): ?int {
+        $notes = [];
         $text = self::sequenceToString($sequence);
         if ($text === null) {
             return null;
@@ -87,7 +96,8 @@ final class PDFPageHelper {
             '[INPUT]' => $inputPath,
             '[OUTPUT]' => $outputPath,
             '[SEQUENCE]' => $text,
-        ]);
+            '[MODE]' => [],
+        ], notes: $notes);
         if ($pages === null || !File::exists($outputPath)) {
             return null;
         }
@@ -95,6 +105,39 @@ final class PDFPageHelper {
         self::logInfo('PDF-Seiten angeordnet', ['input' => $inputPath, 'pages' => $pages]);
 
         return $pages;
+    }
+
+    /**
+     * Löst Seiten als eigene Datei heraus, mit ihren Formularfeldern,
+     * Kommentaren, Verknüpfungen, Lesezeichen und Ebenen. Metadaten, Anhänge,
+     * Skripte und Strukturbaum der Quelle bleiben zurück, ein Zugriffsschutz
+     * ebenso. Den einfachen Weg für Dateien ohne all das kennt
+     * {@see PDFSplitHelper::extractPageSet()}.
+     *
+     * @param list<int> $pages 1-basierte Seitennummern in Zielreihenfolge
+     * @param list<PdfToolNote>|null $notes Hinweise zum Ergebnis
+     * @param-out list<PdfToolNote> $notes
+     * @return int|null Seitenzahl des Ergebnisses, null bei Fehler
+     */
+    public static function extract(string $inputPath, string $outputPath, array $pages, ?array &$notes = null): ?int {
+        $notes = [];
+        $sequence = $pages === [] || min($pages) < 1 ? null : self::sequenceToString(array_map(static fn (int $page): array => ['page' => $page], $pages));
+        if ($sequence === null) {
+            return null;
+        }
+        $work = TempPath::file('pdf-extract', 'pdf');
+        try {
+            $count = self::runScript('mutool-page-arrange', 'page-arrange.js', [
+                '[INPUT]' => $inputPath,
+                '[OUTPUT]' => $outputPath,
+                '[SEQUENCE]' => $sequence,
+                '[MODE]' => ['extract', $work],
+            ], notes: $notes);
+        } finally {
+            File::delete($work);
+        }
+
+        return $count === null || !File::exists($outputPath) ? null : $count;
     }
 
     /**
@@ -136,9 +179,13 @@ final class PDFPageHelper {
      * @param float $gapMm Abstand zwischen den Seiten und zum Blattrand in Millimetern
      * @param string $orientation auto, portrait oder landscape
      * @param bool $frame Dünner Rahmen um jede belegte Zelle
+     * @param list<PdfToolNote>|null $notes Hinweise zum Ergebnis: Formularfelder, Stempel und
+     *        Kommentare stehen danach fest auf dem Blatt, ausgeblendete Ebenen fallen weg
+     * @param-out list<PdfToolNote> $notes
      * @return int|null Zahl der Blätter, null bei Fehler
      */
-    public static function nup(string $inputPath, string $outputPath, int $perSheet, string $sheet = 'a4', float $gapMm = 5.0, string $orientation = 'auto', bool $frame = false): ?int {
+    public static function nup(string $inputPath, string $outputPath, int $perSheet, string $sheet = 'a4', float $gapMm = 5.0, string $orientation = 'auto', bool $frame = false, ?array &$notes = null): ?int {
+        $notes = [];
         $sheet = strtolower($sheet);
         $orientation = strtolower($orientation);
         if (!in_array($perSheet, self::NUP_PER_SHEET, true)) {
@@ -158,7 +205,7 @@ final class PDFPageHelper {
             '[GAP-MM]' => number_format($gapMm, 2, '.', ''),
             '[ORIENTATION]' => $orientation,
             '[FRAME]' => $frame ? '1' : '0',
-        ]);
+        ], notes: $notes);
         if ($sheets === null || !File::exists($outputPath)) {
             return null;
         }
@@ -166,6 +213,31 @@ final class PDFPageHelper {
         self::logInfo('PDF-Seiten auf Blätter gelegt', ['input' => $inputPath, 'perSheet' => $perSheet, 'sheets' => $sheets]);
 
         return $sheets;
+    }
+
+    /**
+     * Zeichen eines Stempeltexts, die auf der Seite als Fragezeichen erschienen:
+     * Die Stempelschrift kennt nur Westeuropa (Windows-1252). Für eine Rückfrage,
+     * bevor gestempelt wird.
+     *
+     * @return list<string> jedes Zeichen einmal, in der Reihenfolge des Texts
+     */
+    public static function unsupportedStampCharacters(string $text): array {
+        $missing = array_filter(mb_str_split(self::stampText($text), 1, 'UTF-8'), static function (string $character): bool {
+            $byte = mb_convert_encoding($character, 'Windows-1252', 'UTF-8');
+
+            return mb_convert_encoding($byte, 'UTF-8', 'Windows-1252') !== $character;
+        });
+
+        return array_values(array_unique($missing));
+    }
+
+    /** Eine Zeile; zerlegte Umlaute (macOS) als ein Zeichen, sonst fehlten der Schrift die Punkte */
+    private static function stampText(string $text): string {
+        $text = trim((string) preg_replace('/[\r\n]+/', ' ', $text));
+        $composed = class_exists(\Normalizer::class) ? \Normalizer::normalize($text, \Normalizer::FORM_C) : false;
+
+        return $composed === false ? $text : $composed;
     }
 
     /**
@@ -178,9 +250,13 @@ final class PDFPageHelper {
      *        position aus {@see STAMP_POSITIONS} (Vorgabe bottom-center bzw. center), size in Punkt (10 bzw. 48),
      *        marginMm (10), angle in Grad (0 bzw. 45), opacity 0-1 (1 bzw. 0.3), color rrggbb (000000 bzw. 808080),
      *        firstPage (1), start = Wert von {n} auf der ersten gestempelten Seite (1)
+     * @param list<PdfToolNote>|null $notes Hinweise, darunter {@see PdfToolNote::CharactersReplaced};
+     *        welche Zeichen das trifft, sagt vorab {@see unsupportedStampCharacters()}
+     * @param-out list<PdfToolNote> $notes
      * @return int|null Zahl der gestempelten Seiten, null bei Fehler
      */
-    public static function stamp(string $inputPath, string $outputPath, string $mode, string $text, array $options = []): ?int {
+    public static function stamp(string $inputPath, string $outputPath, string $mode, string $text, array $options = [], ?array &$notes = null): ?int {
+        $notes = [];
         if (!in_array($mode, self::STAMP_MODES, true)) {
             self::logError('Unbekannter Stempel-Modus', ['mode' => $mode]);
             return null;
@@ -195,7 +271,7 @@ final class PDFPageHelper {
         $firstPage = (int) ($options['firstPage'] ?? 1);
         $start = (int) ($options['start'] ?? 1);
 
-        $text = trim((string) preg_replace('/[\r\n]+/', ' ', $text));
+        $text = self::stampText($text);
         if ($text === '') {
             self::logError('Der Stempeltext ist leer');
             return null;
@@ -230,7 +306,7 @@ final class PDFPageHelper {
                 '[COLOR]' => $color,
                 '[FIRST-PAGE]' => (string) $firstPage,
                 '[START]' => (string) $start,
-            ]);
+            ], notes: $notes);
         } finally {
             Folder::delete($dir, true);
         }
@@ -388,12 +464,14 @@ final class PDFPageHelper {
      * Legt Bilder je auf eine Seite eines Blatts, ohne sie neu zu kodieren
      * (JPEG bleibt JPEG). Jedes Bild wird in den Bereich innerhalb des Rands
      * eingepasst und zentriert, über seine Größe bei 150 dpi nicht vergrößert.
+     * Ein TIFF mit mehreren Seiten (Fax, Scan) ergibt je Seite ein Blatt; die
+     * Aufnahmerichtung (EXIF) stellt das Bild aufrecht.
      *
      * @param list<string> $imagePaths Bilder in Seitenreihenfolge
      * @param string $sheet a3, a4, a5, letter oder legal
      * @param float $marginMm Rand rundum in Millimetern
      * @param string $orientation auto (Blatt dreht sich nach dem Bild), portrait oder landscape
-     * @return int|null Seitenzahl des Ergebnisses, null bei Fehler
+     * @return int|null Seitenzahl des Ergebnisses (bei mehrseitigen TIFF mehr als Bilder), null bei Fehler
      */
     public static function imagesToPdf(array $imagePaths, string $outputPath, string $sheet = 'a4', float $marginMm = 0.0, string $orientation = 'auto'): ?int {
         $sheet = strtolower($sheet);
@@ -413,21 +491,45 @@ final class PDFPageHelper {
             }
         }
 
-        $pages = self::runScript('mutool-image-page', 'image-page.js', [
-            '[OUTPUT]' => $outputPath,
-            '[SHEET]' => $sheet,
-            '[MARGIN-MM]' => number_format($marginMm, 2, '.', ''),
-            '[ORIENTATION]' => $orientation,
-            // Mehrere Pfade als Liste: ein Argument je Bild
-            '[IMAGES]' => $imagePaths,
-        ], ToolTimeout::forSize(...$imagePaths));
+        $workDir = null;
+        try {
+            foreach ($imagePaths as $index => $path) {
+                // MuPDF erkennt ein TIFF vor 1.24 nur an der Endung
+                if (self::isTiffWithoutExtension($path)) {
+                    $workDir ??= TempPath::directory('tiff-pages');
+                    File::copy($path, "$workDir/$index.tiff");
+                    $imagePaths[$index] = "$workDir/$index.tiff";
+                }
+            }
+            $pages = self::runScript('mutool-image-page', 'image-page.js', [
+                '[OUTPUT]' => $outputPath,
+                '[SHEET]' => $sheet,
+                '[MARGIN-MM]' => number_format($marginMm, 2, '.', ''),
+                '[ORIENTATION]' => $orientation,
+                // Mehrere Pfade als Liste: ein Argument je Bild
+                '[IMAGES]' => $imagePaths,
+            ], ToolTimeout::forSize(...$imagePaths));
+        } finally {
+            if ($workDir !== null) {
+                Folder::delete($workDir, true);
+            }
+        }
         if ($pages === null || !File::exists($outputPath)) {
             return null;
         }
 
-        self::logInfo('Bilder auf PDF-Seiten gelegt', ['images' => count($imagePaths), 'sheet' => $sheet]);
+        self::logInfo('Bilder auf PDF-Seiten gelegt', ['images' => count($imagePaths), 'pages' => $pages, 'sheet' => $sheet]);
 
         return $pages;
+    }
+
+    private static function isTiffWithoutExtension(string $path): bool {
+        if (in_array(strtolower(File::extension($path)), ['tif', 'tiff'], true)) {
+            return false;
+        }
+        $head = File::readPartial($path, 16);
+
+        return $head !== false && File::mimeTypeFromMagicBytes($head) === 'image/tiff';
     }
 
     /**
@@ -577,13 +679,72 @@ final class PDFPageHelper {
 
     /**
      * Ruft ein MuPDF-Skript aus data/mupdf auf; die letzte Ausgabezeile ist
-     * eine Zahl (Seiten oder Blätter des Ergebnisses). Für die Helfer dieses
-     * Pakets, nicht für Aufrufer von außen.
+     * eine Zahl (Seiten oder Blätter des Ergebnisses). Scheitert das Skript,
+     * bleibt keine halbe Ausgabe liegen. Für die Helfer dieses Pakets, nicht
+     * für Aufrufer von außen.
      *
      * @param array<string, string|list<string>> $replacements
      * @param float|null $timeout Zeitgrenze in Sekunden; null = nach Größe von [INPUT] ({@see ToolTimeout::forSize()})
+     * @param list<PdfToolNote>|null $notes Hinweise des Skripts (Zeilen "note <kennung>") und
+     *        {@see PdfToolNote::DamagedSource}, wenn MuPDF verlorenen Inhalt meldet
+     * @param-out list<PdfToolNote> $notes
+     * @param array<string>|null $lines Ausgabezeilen eines gelungenen Laufs
+     * @param-out array<string> $lines
      */
-    public static function runScript(string $executable, string $script, array $replacements, ?float $timeout = null): ?int {
+    public static function runScript(string $executable, string $script, array $replacements, ?float $timeout = null, ?array &$notes = null, ?array &$lines = null): ?int {
+        $output = $replacements['[OUTPUT]'] ?? '';
+        $before = is_string($output) ? self::fileStamp($output) : null;
+        $result = self::executeScript($executable, $script, $replacements, $timeout, $notes, $lines);
+        // Ein Skript, das seine eigene Ausgabe verwirft, hat sie schon geschrieben
+        if ($result === null && is_string($output) && self::fileStamp($output) !== $before) {
+            File::delete($output);
+        }
+
+        return $result;
+    }
+
+    /** Zeit und Größe einer Datei; null, wenn es sie nicht gibt */
+    private static function fileStamp(string $path): ?string {
+        clearstatcache(true, $path);
+        // Beim Zerlegen in Einzeldateien ist die Ausgabe ein Ordner
+        if (!is_file($path)) {
+            return null;
+        }
+
+        return filemtime($path) . ':' . filesize($path);
+    }
+
+    /**
+     * Hinweise aus der Ausgabe eines Skripts; unbekannte Kennungen fallen weg.
+     *
+     * @param array<int, string> $output
+     * @return list<PdfToolNote>
+     */
+    private static function notesFrom(array $output): array {
+        $notes = [];
+        foreach ($output as $line) {
+            $note = str_starts_with($line, 'note ') ? PdfToolNote::tryFrom(trim(substr($line, 5))) : null;
+            if ($note !== null && !in_array($note, $notes, true)) {
+                $notes[] = $note;
+            }
+        }
+        if (!in_array(PdfToolNote::DamagedSource, $notes, true) && PDFDamageHelper::reported($output)) {
+            $notes[] = PdfToolNote::DamagedSource;
+        }
+
+        return $notes;
+    }
+
+    /**
+     * @param array<string, string|list<string>> $replacements
+     * @param list<PdfToolNote>|null $notes
+     * @param-out list<PdfToolNote> $notes
+     * @param array<string>|null $lines
+     * @param-out array<string> $lines
+     */
+    private static function executeScript(string $executable, string $script, array $replacements, ?float $timeout, ?array &$notes, ?array &$lines): ?int {
+        $notes = [];
+        $lines = [];
         $config = Config::getInstance();
         if (!$config->isExecutableAvailable($executable)) {
             self::logError('mutool ist nicht konfiguriert oder nicht verfügbar', ['executable' => $executable]);
@@ -609,7 +770,7 @@ final class PDFPageHelper {
                 'output' => implode("\n", $output),
             ]);
 
-            return self::retryAfterRewrite($executable, $script, $replacements, $timeout);
+            return self::retryAfterRewrite($executable, $script, $replacements, $timeout, $notes);
         }
 
         $result = (int) trim((string) end($output));
@@ -617,6 +778,8 @@ final class PDFPageHelper {
             self::logError('MuPDF-Skript ohne Ergebnis', ['script' => $script, 'output' => implode("\n", $output)]);
             return null;
         }
+        $notes = self::notesFrom($output);
+        $lines = $output;
 
         return $result;
     }
@@ -627,7 +790,7 @@ final class PDFPageHelper {
      * auf der Kopie verloere die vorhandenen Anhaenge, statt einen
      * hinzuzufuegen.
      */
-    private const NO_REWRITE_SCRIPTS = ['pdf-attach.js'];
+    private const NO_REWRITE_SCRIPTS = ['pdf-attach.js', 'pdf-check.js', 'page-extras.js'];
 
     /**
      * Die Eingabedatei eines Skriptaufrufs ([INPUT]); leer, wenn keine genannt ist.
@@ -649,8 +812,9 @@ final class PDFPageHelper {
      * ein zweites Scheitern bleibt ein Scheitern.
      *
      * @param array<string, string|list<string>> $replacements
+     * @param list<PdfToolNote> $notes
      */
-    private static function retryAfterRewrite(string $executable, string $script, array $replacements, ?float $timeout): ?int {
+    private static function retryAfterRewrite(string $executable, string $script, array $replacements, ?float $timeout, array &$notes): ?int {
         $input = self::inputOf($replacements);
         $config = Config::getInstance();
         if ($input === '' || !File::exists($input) || in_array($script, self::NO_REWRITE_SCRIPTS, true) || !$config->isExecutableAvailable('gs-rewrite')) {
@@ -680,6 +844,7 @@ final class PDFPageHelper {
             if ($result < 1) {
                 return null;
             }
+            $notes = [...self::notesFrom($output), PdfToolNote::SourceRewritten];
             self::logWarning('MuPDF-Skript erst nach Neuschreiben mit Ghostscript moeglich (mutool las die Datei nicht)', ['script' => $script, 'input' => $input]);
 
             return $result;

@@ -23,6 +23,9 @@ use PDFToolkit\Enums\PDFReaderType;
  * und Metadaten.
  */
 final readonly class PDFDocument {
+    /** Metadaten-Schlüssel: keine Texterkennung lief durch ({@see ocrFailed()}) */
+    public const META_OCR_FAILED = 'ocrFailed';
+
     /**
      * @param array<string, mixed> $metadata
      * @param array<string, array{text: ?string, isScanned: bool}> $alternatives
@@ -47,6 +50,15 @@ final readonly class PDFDocument {
      */
     public function hasText(): bool {
         return $this->text !== null && trim($this->text) !== '';
+    }
+
+    /**
+     * Ob der Text fehlt, weil die Texterkennung gescheitert ist (Zeitgrenze,
+     * abgebrochener Prozess, übersprungene Seite, kein OCR-Programm). Fehlt der
+     * Text sonst, ist das Dokument gelesen worden und trägt keine Schrift.
+     */
+    public function ocrFailed(): bool {
+        return !$this->hasText() && $this->getMeta(self::META_OCR_FAILED) === true;
     }
 
     /**

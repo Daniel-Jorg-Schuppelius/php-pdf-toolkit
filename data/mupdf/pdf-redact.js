@@ -55,6 +55,8 @@
 // im Seiteninhalt ausserhalb der Rechtecke, unbekannter Strom), lehnt das
 // Skript ab - es entsteht keine Ausgabe.
 //
+// Ebenso, wenn unter einem Rechteck Text stehen bleibt (auch ohne Begriff).
+//
 // Gespeichert wird als neue Datei ohne Nachtrag, unbenutzte Objekte fallen
 // weg. Bilder: nur die Pixel unter dem Rechteck werden geschwaerzt (Methode 2),
 // Vektorgrafik bleibt (MuPDF kennt dafuer erst ab 1.24 eine Methode).
@@ -427,34 +429,62 @@ if (NEEDLES.length > 0) {
 
 // ------------------------------------------------------------ Schwaerzen
 
-// Rechteck der Anzeige im Nutzerraum der Seite ([x0, y0, x1, y1], y nach oben);
-// null, wenn die Seite keine lesbare Box hat. MuPDF rechnet UserUnit in seinen
-// Seitenraum ein und beschneidet die CropBox je Version verschieden - deshalb
-// entsteht /Rect hier selbst statt ueber setRect().
-function userRect(page, rect) {
-    var box = toRect(lookup(page, "MediaBox")) === null ? [0, 0, 612, 792] : visibleBox(page);
-    var angle = normalizeAngle(rotation(page));
-    function point(x, y) {
-        if (angle === 90) return [box[0] + y, box[1] + x];
-        if (angle === 180) return [box[2] - x, box[1] + y];
-        if (angle === 270) return [box[2] - y, box[3] - x];
-        return [box[0] + x, box[3] - y];
+// Zaehlt die Buchstaben, die der Seiteninhalt setzt, je Zeichen: alle und die,
+// deren Kern unter einer Flaeche liegt. Auch unsichtbare (Textebene eines
+// Scans), ohne Leerzeichen.
+function countLetters(index, rects) {
+    var page = doc.loadPage(index);
+    var view = typeof page.getBounds === "function" ? page.getBounds() : page.bound();
+    var unit = lookup(doc.findPage(index), "UserUnit");
+    var scale = isMissing(unit) || !(unit.valueOf() > 0) ? 1 : unit.valueOf();
+    var letters = { all: {}, under: {} };
+
+    function covered(m) {
+        for (var r = 0; r < rects.length; r++) {
+            var inside = true;
+            for (var c = 0; c < 4 && inside; c++) {
+                var x = c & 1 ? 0.35 : 0.1;
+                var y = c & 2 ? 0.45 : 0.05;
+                var px = (m[0] * x + m[2] * y + m[4] - view[0]) / scale;
+                var py = (m[1] * x + m[3] * y + m[5] - view[1]) / scale;
+                inside = px > rects[r][0] && px < rects[r][2] && py > rects[r][1] && py < rects[r][3];
+            }
+            if (inside) return true;
+        }
+        return false;
     }
-    var a = point(rect[0], rect[1]);
-    var b = point(rect[2], rect[3]);
-    var user = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
-    for (var i = 0; i < 4; i++) if (typeof user[i] !== "number" || isNaN(user[i])) return null;
-    return user;
+    function text(object, ctm) {
+        object.walk({
+            showGlyph: function (font, trm, glyph, unicode) {
+                if (unicode === 32 || unicode === 160) return;
+                var key = unicode + "/" + glyph;
+                letters.all[key] = (letters.all[key] || 0) + 1;
+                if (covered(multiply(trm, ctm))) letters.under[key] = (letters.under[key] || 0) + 1;
+            }
+        });
+    }
+    var device = {
+        fillText: text,
+        clipText: text,
+        ignoreText: text,
+        strokeText: function (object, stroke, ctm) { text(object, ctm); },
+        clipStrokeText: function (object, stroke, ctm) { text(object, ctm); }
+    };
+    // Nur der Seiteninhalt: Anmerkungen schwaerzt MuPDF nicht
+    if (typeof page.runPageContents === "function") page.runPageContents(device, [1, 0, 0, 1, 0, 0]);
+    else page.run(device, [1, 0, 0, 1, 0, 0], true);
+    return letters;
 }
 
-// Setzt /Rect der zuletzt angelegten Anmerkung
-function placeRedaction(page, user) {
-    var annots = page.get("Annots");
-    var last = isMissing(annots) || !annots.isArray() || annots.length === 0 ? null : annots.get(annots.length - 1);
-    if (isMissing(last) || nameOf(last.get("Subtype")) !== "Redact") fail("Schwaerzung nicht angelegt");
-    var numbers = doc.newArray();
-    for (var i = 0; i < 4; i++) numbers.push(user[i]);
-    last.put("Rect", numbers);
+// Fehlen danach weniger Buchstaben, als unter den Flaechen standen? MuPDF 1.17
+// und 1.19 verrechnen sich bei Text in Formen mit /Matrix: Er bleibt stehen, die
+// Flaeche deckt ihn nur zu. Verglichen wird die Zahl, nicht der Ort - MuPDF
+// verschiebt mitunter Text, der stehen bleiben soll, unter eine Flaeche.
+function textRemains(before, after) {
+    for (var key in before.under) {
+        if (before.all[key] - (after.all[key] || 0) < before.under[key]) return true;
+    }
+    return false;
 }
 
 var pages = Object.keys(perPage);
@@ -462,15 +492,17 @@ for (var p = 0; p < pages.length; p++) {
     var number = parseInt(pages[p], 10);
     var pdfPage = doc.loadPage(number - 1);
     var rects = perPage[number];
+    var before = countLetters(number - 1, rects);
     for (var r = 0; r < rects.length; r++) {
         var annot = pdfPage.createAnnotation("Redact");
         annot.setRect(rects[r]);
         if (typeof annot.update === "function") annot.update();
         var user = userRect(doc.findPage(number - 1), rects[r]);
-        if (user !== null) placeRedaction(doc.findPage(number - 1), user);
+        if (user !== null) placeRedaction(doc, doc.findPage(number - 1), user);
     }
     // true = schwarze Flaeche zeichnen, 2 = Bildpixel unter der Flaeche entfernen
     pdfPage.applyRedactions(true, 2);
+    if (textRemains(before, countLetters(number - 1, rects))) reject("Text unter der Schwaerzung laesst sich nicht entfernen (Seite " + number + "): content@page:" + number);
 }
 
 // ------------------------------------------------------------ Rest des Dokuments

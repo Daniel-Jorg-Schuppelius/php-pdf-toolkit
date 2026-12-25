@@ -364,6 +364,32 @@
                 "[OUTPUT]"
             ]
         },
+        "ocrmypdf-force-pages-sidecar": {
+            "path": "ocrmypdf",
+            "required": false,
+            "description": "Wie ocrmypdf-force-pages, dazu die Textausgabe je Seite: sie nennt die Seiten, an denen die Erkennung scheiterte",
+            "package": "ocrmypdf",
+            "arguments": [
+                "-q",
+                "--tesseract-pagesegmode",
+                "[PSM]",
+                "--language",
+                "[LANG]",
+                "--deskew",
+                "--rotate-pages",
+                "--rotate-pages-threshold",
+                "5",
+                "--force-ocr",
+                "--pages",
+                "[PAGES]",
+                "--sidecar",
+                "[SIDECAR]",
+                "--output-type",
+                "pdf",
+                "[INPUT]",
+                "[OUTPUT]"
+            ]
+        },
         "ocrmypdf-optimize": {
             "path": "ocrmypdf",
             "required": false,
@@ -372,6 +398,8 @@
             "arguments": [
                 "-q",
                 "--skip-text",
+                "--tesseract-timeout",
+                "0",
                 "--output-type",
                 "pdf",
                 "--optimize",
@@ -388,6 +416,8 @@
             "arguments": [
                 "-q",
                 "--skip-text",
+                "--tesseract-timeout",
+                "0",
                 "--output-type",
                 "pdfa-2",
                 "[INPUT]",
@@ -440,6 +470,7 @@
             "package": "ghostscript",
             "arguments": [
                 "-dSAFER",
+                "-dUseCropBox",
                 "-sDEVICE=pdfwrite",
                 "-dNOPAUSE",
                 "-dBATCH",
@@ -464,6 +495,7 @@
             "package": "ghostscript",
             "arguments": [
                 "-dSAFER",
+                "-dUseCropBox",
                 "-dNOPAUSE",
                 "-dBATCH",
                 "-dQUIET",
@@ -496,10 +528,35 @@
                 "[LAYOUT]"
             ]
         },
+        "mutool-pdf-check": {
+            "path": "mutool",
+            "required": false,
+            "description": "MuPDF: jede Seite einmal lesen und fehlenden Inhalt melden (data/mupdf/pdf-check.js)",
+            "package": "mupdf-tools",
+            "arguments": [
+                "run",
+                "[SCRIPT]",
+                "[LIB]",
+                "[INPUT]"
+            ]
+        },
+        "mutool-page-cut": {
+            "path": "mutool",
+            "required": false,
+            "description": "MuPDF: Inhalt ausserhalb der sichtbaren Seite entfernen (data/mupdf/page-cut.js)",
+            "package": "mupdf-tools",
+            "arguments": [
+                "run",
+                "[SCRIPT]",
+                "[LIB]",
+                "[INPUT]",
+                "[OUTPUT]"
+            ]
+        },
         "mutool-page-arrange": {
             "path": "mutool",
             "required": false,
-            "description": "MuPDF: Seiten anordnen, drehen, weglassen, verdoppeln (data/mupdf/page-arrange.js)",
+            "description": "MuPDF: Seiten anordnen, drehen, weglassen, verdoppeln (data/mupdf/page-arrange.js); [MODE] extract loest sie als eigene Datei heraus",
             "package": "mupdf-tools",
             "arguments": [
                 "run",
@@ -507,7 +564,22 @@
                 "[LIB]",
                 "[INPUT]",
                 "[OUTPUT]",
-                "[SEQUENCE]"
+                "[SEQUENCE]",
+                "[MODE]"
+            ]
+        },
+        "mutool-page-extras": {
+            "path": "mutool",
+            "required": false,
+            "description": "MuPDF: Anmerkungen und ausgeblendete Ebenen ansehen oder fuer Werkzeuge vorbereiten, die nur den Seiteninhalt uebernehmen (data/mupdf/page-extras.js); [ACTION] inspect, content oder layers",
+            "package": "mupdf-tools",
+            "arguments": [
+                "run",
+                "[SCRIPT]",
+                "[LIB]",
+                "[INPUT]",
+                "[OUTPUT]",
+                "[ACTION]"
             ]
         },
         "mutool-page-nup": {
@@ -582,6 +654,7 @@
             "package": "ghostscript",
             "arguments": [
                 "-dSAFER",
+                "-dUseCropBox",
                 "-dNOPAUSE",
                 "-dBATCH",
                 "-dQUIET",
@@ -653,6 +726,7 @@
             "package": "ghostscript",
             "arguments": [
                 "-dSAFER",
+                "-dUseCropBox",
                 "-sDEVICE=pdfwrite",
                 "-dNOPAUSE",
                 "-dBATCH",
@@ -720,6 +794,21 @@
                 "-f",
                 "[PARAMS-FILE]",
                 "[INPUT]"
+            ]
+        },
+        "qpdf-merge": {
+            "path": "qpdf",
+            "required": false,
+            "description": "qpdf: PDFs zusammenfuehren (PDFMergeHelper), Dokumenteigenschaften aus der ersten Datei; [FILES] je weiterer Datei Pfad und Seitenbereich. Erste Wahl, weil pdfunite Anmerkungen verliert; ohne qpdf uebernehmen pdfunite und pdftk",
+            "package": "qpdf",
+            "arguments": [
+                "[FIRST]",
+                "--pages",
+                ".",
+                "1-z",
+                "[FILES]",
+                "--",
+                "[OUTPUT]"
             ]
         },
         "pdfunite": {

@@ -12,7 +12,9 @@ declare(strict_types=1);
 
 namespace Tests\Helper;
 
+use CommonToolkit\Helper\Platform;
 use PDFToolkit\Helper\{BarcodeHelper, PDFPageHelper};
+use Symfony\Component\Process\Process;
 use Tests\Contracts\BaseTestCase;
 
 /**
@@ -132,7 +134,10 @@ final class BarcodeHelperTest extends BaseTestCase {
         imagefilledrectangle($gd, 0, 0, 300, 200, imagecolorallocate($gd, 255, 255, 255));
         imagepng($gd, $image);
 
-        $this->assertSame([], BarcodeHelper::scanImage($image));
+        $this->assertSame([], BarcodeHelper::scanImage($image, $failed));
+        $this->assertFalse($failed, 'Kein Code ist kein Fehler');
+        $this->assertSame([], BarcodeHelper::scanImage($this->workDir . '/fehlt.png', $failed));
+        $this->assertTrue($failed);
     }
 
     public function test_scan_pages_finds_the_code_on_its_page_only(): void {
@@ -155,5 +160,84 @@ final class BarcodeHelperTest extends BaseTestCase {
         $this->assertSame([2], array_keys($found));
         $this->assertSame('BELEG 12', $found[2][0]['data']);
         $this->assertSame([], BarcodeHelper::scanPages($pdf, [1, 3]));
+    }
+
+    /**
+     * Läuft zbarimg an einem Trennblatt in die Zeitgrenze, sah die Seite aus wie
+     * eine ohne Code: Zwei Dokumente hingen aneinander (Nachscan 25.12.2026 N6-14).
+     */
+    public function test_pages_that_cannot_be_read_are_reported(): void {
+        $zbarimg = $this->standInTarget('zbarimg');
+        $pdftoppm = $this->standInTarget('pdftoppm');
+        $pdf = $this->codes(4);
+
+        $this->assertSame(['pages' => [1, 2, 3, 4], 'failed' => []], $this->probe($pdf));
+
+        $this->standIn('zbarimg', 'case "$*" in *page-2.png*) exit 1;; esac; exec ' . escapeshellarg($zbarimg) . ' "$@"');
+        $this->assertSame(['pages' => [1, 3, 4], 'failed' => [2]], $this->probe($pdf));
+        $this->assertSame(['pages' => [3], 'failed' => []], $this->probe($pdf, '3'));
+
+        // Lässt sich ein Bereich nicht rastern, gelten seine Seiten als ungelesen
+        $this->standIn('pdftoppm', 'case " $* " in *" -f 4 "*) exit 1;; esac; exec ' . escapeshellarg($pdftoppm) . ' "$@"');
+        $this->assertSame(['pages' => [1], 'failed' => [4]], $this->probe($pdf, '1,4'));
+
+        $broken = $this->workDir . '/kaputt.pdf';
+        file_put_contents($broken, 'kein PDF');
+        $this->assertSame(['pages' => [], 'failed' => null], $this->probe($broken));
+    }
+
+    /** Eine Seitenliste ließ alles zwischen ihrer ersten und letzten Seite rastern */
+    public function test_only_the_wanted_pages_are_rendered(): void {
+        $pdftoppm = $this->standInTarget('pdftoppm');
+        $pdf = $this->codes(5);
+        $log = $this->workDir . '/aufrufe.txt';
+        $this->standIn('pdftoppm', 'echo " $* " >> ' . escapeshellarg($log) . '; exec ' . escapeshellarg($pdftoppm) . ' "$@"');
+
+        $this->assertSame(['pages' => [1, 4, 5], 'failed' => []], $this->probe($pdf, '5,1,4,9'));
+
+        preg_match_all('/ -f (\d+) -l (\d+) /', (string) file_get_contents($log), $calls, PREG_SET_ORDER);
+        $this->assertSame([['1', '1'], ['4', '5']], array_map(static fn (array $call): array => [$call[1], $call[2]], $calls));
+    }
+
+    /** PDF, die auf jeder Seite einen Code trägt */
+    private function codes(int $pages): string {
+        $images = [];
+        for ($page = 1; $page <= $pages; $page++) {
+            $images[] = $image = "{$this->workDir}/code-$page.png";
+            BarcodeProbe::code39("BLATT $page", $image, narrow: 4);
+        }
+        $pdf = $this->workDir . '/stapel.pdf';
+        $this->assertSame($pages, PDFPageHelper::imagesToPdf($images, $pdf, 'a4', 10.0));
+
+        return $pdf;
+    }
+
+    /** Pfad des echten Programms; ohne es oder ohne sh wird übersprungen */
+    private function standInTarget(string $tool): string {
+        $this->requireZbar();
+        $path = Platform::findExecutable($tool);
+        if ($path === null || PHP_OS_FAMILY === 'Windows' || !PDFPageHelper::isAvailable()) {
+            $this->markTestSkipped("$tool oder mutool nicht verfügbar, oder keine sh-Skripte");
+        }
+
+        return $path;
+    }
+
+    private function standIn(string $tool, string $script): void {
+        if (!is_dir($this->workDir . '/bin')) {
+            mkdir($this->workDir . '/bin');
+        }
+        file_put_contents("{$this->workDir}/bin/$tool", "#!/bin/sh\n$script\n");
+        chmod("{$this->workDir}/bin/$tool", 0755);
+    }
+
+    /** @return array{pages: list<int>, failed: list<int>|null} */
+    private function probe(string ...$arguments): array {
+        $process = new Process([PHP_BINARY, __DIR__ . '/../scripts/barcode_probe.php', ...array_values($arguments)], env: ['PATH' => $this->workDir . '/bin:' . getenv('PATH')], timeout: 120);
+        $process->run();
+        $lines = array_filter(explode("\n", trim($process->getOutput())), static fn (string $line): bool => str_starts_with($line, '{'));
+        $this->assertNotSame([], $lines, $process->getOutput() . $process->getErrorOutput());
+
+        return json_decode((string) end($lines), true, 512, JSON_THROW_ON_ERROR);
     }
 }

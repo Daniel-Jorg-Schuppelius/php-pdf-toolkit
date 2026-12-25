@@ -15,10 +15,17 @@
 // Seite wird gleichmaessig so verkleinert, dass sie in ihre Zelle passt, und
 // darin zentriert; ihre Drehung (/Rotate) und ihr sichtbarer Bereich (CropBox)
 // werden beruecksichtigt. Nichts wird gerendert: Die Seiten werden als
-// Form-XObjects eingebettet, Text bleibt Text.
+// Form-XObjects eingebettet, Text bleibt Text. Formularfelder, Stempel und
+// Kommentare stehen danach fest auf der Seite, ausgeblendete Ebenen fallen weg
+// (annot-lib.js).
+//
+// Ausgabe: Zeilen "note <kennung>" fuer Hinweise, zuletzt die Zahl der Blaetter.
 
 var SCRIPT = "page-nup";
 load(scriptArgs[0]);
+load(scriptArgs[0].replace(/lib\.js$/, "scrub-lib.js"));
+load(scriptArgs[0].replace(/lib\.js$/, "tree-lib.js"));
+load(scriptArgs[0].replace(/lib\.js$/, "annot-lib.js"));
 
 if (args.length < 6) fail("zu wenige Argumente");
 
@@ -36,12 +43,16 @@ if (!grid) fail("Seiten je Blatt muss 1, 2, 4, 6, 8, 9, 12 oder 16 sein");
 var rows = grid[0], cols = grid[1];
 
 var doc = openPdf(input);
-var count = doc.countPages();
+var root = doc.getTrailer().get("Root");
+if (isMissing(root)) fail("PDF ohne Root");
+var pages = treePages(doc, root);
+var count = pages.length;
+prepareContent(doc, root, pages);
 
 // Anzeigemasse der Seiten, um die Blattausrichtung zu waehlen
 var displayed = [];
 for (var i = 0; i < count; i++) {
-    var page = doc.findPage(i);
+    var page = pages[i];
     var box = visibleBox(page);
     var turned = rotation(page) === 90 || rotation(page) === 270;
     displayed.push(turned ? [box[3] - box[1], box[2] - box[0]] : [box[2] - box[0], box[3] - box[1]]);
@@ -75,7 +86,7 @@ for (var start = 0; start < count; start += perSheet) {
 
     for (var slot = 0; slot < perSheet && start + slot < count; slot++) {
         var index = start + slot;
-        var src = doc.findPage(index);
+        var src = pages[index];
         var b = visibleBox(src);
         var angle = rotation(src);
         var pw = b[2] - b[0], ph = b[3] - b[1];
@@ -98,12 +109,12 @@ for (var start = 0; start < count; start += perSheet) {
 
         var name = "P" + slot;
         xobjects.put(name, pageAsXObject(out, doc, src));
-        content += "q " + scale + " 0 0 " + scale + " " + x + " " + y + " cm "
-            + m.join(" ") + " cm "
-            + "1 0 0 1 " + (-b[0]) + " " + (-b[1]) + " cm "
+        content += "q " + [scale, 0, 0, scale, x, y].map(decimal).join(" ") + " cm "
+            + m.map(decimal).join(" ") + " cm "
+            + "1 0 0 1 " + decimal(-b[0]) + " " + decimal(-b[1]) + " cm "
             + "/" + name + " Do Q\n";
         if (frame) {
-            content += "q 0.5 w 0 G " + cellX + " " + cellY + " " + cellWidth + " " + cellHeight + " re S Q\n";
+            content += "q 0.5 w 0 G " + [cellX, cellY, cellWidth, cellHeight].map(decimal).join(" ") + " re S Q\n";
         }
     }
 

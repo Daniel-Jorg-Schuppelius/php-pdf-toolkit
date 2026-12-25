@@ -112,6 +112,85 @@ function copyPage(doc, page, withAnnots) {
     return copy;
 }
 
+// Zahl fuer einen Inhaltsstrom: JavaScript schreibt sehr kleine Werte als
+// "5.7e-14", das kennt PDF nicht - der Betrachter verwirft dann die ganze Matrix
+function decimal(value) {
+    return value.toFixed(6);
+}
+
+// Matrix a, danach b
+function multiply(a, b) {
+    return [
+        a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3],
+        a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3],
+        a[4] * b[0] + a[5] * b[2] + b[4], a[4] * b[1] + a[5] * b[3] + b[5]
+    ];
+}
+
+function formMatrix(form) {
+    var matrix = form.get("Matrix");
+    if (isMissing(matrix) || !matrix.isArray() || matrix.length !== 6) return [1, 0, 0, 1, 0, 0];
+    var m = [];
+    for (var k = 0; k < 6; k++) m.push(matrix.get(k).valueOf());
+    return m;
+}
+
+// Kopie einer Form mit neuem Inhalt: Dieselbe Form kann woanders ganz zu sehen sein
+function formCopy(doc, form, buffer, resources) {
+    var dict = doc.newDictionary();
+    eachEntry(form, function (key, value) {
+        if (key !== "Length" && key !== "Filter" && key !== "DecodeParms" && key !== "Resources") dict.put(key, value);
+    });
+    if (resources !== null) dict.put("Resources", resources);
+    return doc.addStream(buffer, dict);
+}
+
+// Traegt ein Objekt in die Ressourcen einer Seite ein und liefert den Namen,
+// unter dem es dort steht. Die Gruppe (Font, XObject ...) wird ergaenzt, nicht
+// kopiert: Namen aus Ziffern ("/14") lassen sich ueber die JS-Schnittstelle
+// nicht kopieren. Mehrere Seiten teilen sich oft eine Gruppe, deshalb bekommt
+// jedes Objekt einen freien Namen.
+function pageResource(doc, page, kind, name, value) {
+    var resources = lookup(page, "Resources");
+    if (isMissing(resources) || !resources.isDictionary()) {
+        page.put("Resources", doc.newDictionary());
+        resources = page.get("Resources");
+    }
+    var group = resources.get(kind);
+    if (isMissing(group) || !group.isDictionary()) {
+        resources.put(kind, doc.newDictionary());
+        group = resources.get(kind);
+    }
+    var number = value.isIndirect() ? value.asIndirect() : -1;
+    var free = name;
+    for (var n = 1; !isMissing(group.get(free)); n++) {
+        var there = group.get(free);
+        if (number > 0 && there.isIndirect() && there.asIndirect() === number) return free;
+        free = name + "x" + n;
+    }
+    group.put(free, value);
+    return free;
+}
+
+// Haengt Operatoren an den Inhalt einer Seite an, unabhaengig von dem
+// Grafikzustand, den der bisherige Inhalt hinterlaesst
+function appendContent(doc, page, ops) {
+    var before = new Buffer();
+    before.writeLine("q");
+    var after = new Buffer();
+    after.writeLine("Q");
+    after.writeLine(ops);
+    var contents = doc.newArray();
+    contents.push(doc.addStream(before));
+    var old = page.get("Contents");
+    if (!isMissing(old)) {
+        if (old.isArray()) for (var i = 0; i < old.length; i++) contents.push(old.get(i));
+        else contents.push(old);
+    }
+    contents.push(doc.addStream(after));
+    page.put("Contents", contents);
+}
+
 // Inhaltsstroeme einer Seite als ein Buffer (mehrere Teile werden mit
 // Zeilenumbruch verkettet, so wie der PDF-Betrachter sie liest)
 function contentBuffer(page) {

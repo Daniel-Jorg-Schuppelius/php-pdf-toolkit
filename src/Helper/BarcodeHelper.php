@@ -32,9 +32,13 @@ final class BarcodeHelper {
     /**
      * Codes auf einem Bild.
      *
+     * @param bool|null $failed true, wenn sich das Bild nicht lesen ließ (Zeitgrenze, Programm
+     *                          fehlt oder scheitert); "kein Code" ist kein Fehler
+     * @param-out bool $failed
      * @return list<array{type: string, data: string}> leer ohne Code oder bei Fehler
      */
-    public static function scanImage(string $imagePath): array {
+    public static function scanImage(string $imagePath, ?bool &$failed = null): array {
+        $failed = true;
         $config = Config::getInstance();
         if (!$config->isExecutableAvailable('zbarimg')) {
             self::logError('zbarimg ist nicht konfiguriert oder nicht verfügbar');
@@ -58,8 +62,10 @@ final class BarcodeHelper {
             self::logError('zbarimg fehlgeschlagen', ['returnCode' => $returnCode, 'output' => implode("\n", $output)]);
             return [];
         }
+        $codes = self::readXml(implode("\n", $output));
+        $failed = $codes === null;
 
-        return self::parseXml(implode("\n", $output));
+        return $codes ?? [];
     }
 
     /**
@@ -67,43 +73,76 @@ final class BarcodeHelper {
      *
      * Gelesen wird seit 0.32.1 nur die sichtbare Seite (CropBox): Ein Code
      * außerhalb, den kein Betrachter zeigt, zählt nicht. Die Pixelgrenze von
-     * {@see PDFPageHelper::renderPages()} gilt für den ganzen Seitenbereich -
-     * eine übergroße Seite darin senkt die Auflösung aller.
+     * {@see PDFPageHelper::renderPages()} gilt je zusammenhängendem
+     * Seitenbereich - eine übergroße Seite darin senkt die Auflösung aller.
      *
-     * @param list<int>|null $pages Seiten (1-basiert); null = alle
+     * Eine Seite, die sich nicht lesen ließ, sieht im Ergebnis aus wie eine ohne
+     * Code: Wer an Codes trennt, muss $failedPages ansehen, sonst hängen zwei
+     * Dokumente aneinander (Nachscan 25.12.2026 N6-14).
+     *
+     * @param list<int>|null $pages Seiten (1-basiert); null = alle. Gerastert werden nur diese
+     * @param list<int>|null $failedPages Seiten, die sich nicht rastern oder lesen ließen;
+     *                                    null, wenn nicht einmal die Seitenzahl lesbar war
+     * @param-out list<int>|null $failedPages
      * @return array<int, list<array{type: string, data: string}>>
      */
-    public static function scanPages(string $pdfPath, ?array $pages = null, int $dpi = self::PAGE_DPI): array {
+    public static function scanPages(string $pdfPath, ?array $pages = null, int $dpi = self::PAGE_DPI, ?array &$failedPages = null): array {
+        $failedPages = null;
         $pageCount = PDFHelper::getPageCount($pdfPath);
         if ($pageCount < 1) {
             self::logError('Seitenzahl der PDF nicht lesbar', ['path' => $pdfPath]);
             return [];
         }
-        $first = $pages === null || $pages === [] ? 1 : max(1, min($pages));
-        $last = $pages === null || $pages === [] ? $pageCount : min($pageCount, max($pages));
-        $wanted = $pages === null ? null : array_flip($pages);
+        $wanted = $pages === null ? range(1, $pageCount) : array_values(array_filter(array_unique($pages), static fn (int $page): bool => $page >= 1 && $page <= $pageCount));
+        sort($wanted);
 
-        $dir = TempPath::directory('barcode');
-        try {
-            $rendered = PDFPageHelper::renderPages($pdfPath, $dir, 'png', $dpi, $first, $last, cropBox: true);
-            $found = [];
-            foreach ($rendered as $index => $image) {
-                $page = $first + $index;
-                if ($wanted !== null && !isset($wanted[$page])) {
-                    continue;
+        $failedPages = [];
+        $found = [];
+        foreach (self::ranges($wanted) as [$first, $last]) {
+            $dir = TempPath::directory('barcode');
+            try {
+                $rendered = PDFPageHelper::renderPages($pdfPath, $dir, 'png', $dpi, $first, $last, cropBox: true);
+                foreach (range($first, $last) as $index => $page) {
+                    $unread = true;
+                    $codes = isset($rendered[$index]) ? self::scanImage($rendered[$index], $unread) : [];
+                    if ($unread) {
+                        $failedPages[] = $page;
+                    }
+                    if ($codes !== []) {
+                        $found[$page] = $codes;
+                    }
                 }
-                $codes = self::scanImage($image);
-                if ($codes !== []) {
-                    $found[$page] = $codes;
-                }
+            } finally {
+                Folder::delete($dir, true);
             }
-        } finally {
-            Folder::delete($dir, true);
+        }
+        if ($failedPages !== []) {
+            self::logWarning('Seiten ließen sich nicht auf Barcodes prüfen', ['input' => $pdfPath, 'pages' => $failedPages]);
         }
 
         self::logInfo('Barcodes gelesen', ['input' => $pdfPath, 'pagesWithCodes' => count($found)]);
 
         return $found;
+    }
+
+    /**
+     * Zusammenhängende Bereiche einer aufsteigenden Seitenliste.
+     *
+     * @param list<int> $pages
+     * @return list<array{0: int, 1: int}>
+     */
+    private static function ranges(array $pages): array {
+        $ranges = [];
+        foreach ($pages as $page) {
+            $current = count($ranges) - 1;
+            if ($current >= 0 && $ranges[$current][1] === $page - 1) {
+                $ranges[$current][1] = $page;
+            } else {
+                $ranges[] = [$page, $page];
+            }
+        }
+
+        return $ranges;
     }
 
     public static function isAvailable(): bool {
@@ -127,6 +166,13 @@ final class BarcodeHelper {
      * @return list<array{type: string, data: string}> leer ohne Code oder bei unlesbarer Ausgabe
      */
     public static function parseXml(string $xml): array {
+        return self::readXml($xml) ?? [];
+    }
+
+    /**
+     * @return list<array{type: string, data: string}>|null null bei unlesbarer Ausgabe
+     */
+    private static function readXml(string $xml): ?array {
         if (trim($xml) === '') {
             return [];
         }
@@ -138,10 +184,10 @@ final class BarcodeHelper {
 
         $root = XmlHelper::safeLoadString($xml);
         if ($root === false) {
-            return self::logWarningAndReturn([], 'Ausgabe von zbarimg ist kein lesbares XML');
+            return self::logWarningAndReturn(null, 'Ausgabe von zbarimg ist kein lesbares XML');
         }
         if (dom_import_simplexml($root)->ownerDocument?->doctype !== null) {
-            return self::logWarningAndReturn([], 'Ausgabe von zbarimg mit DOCTYPE verworfen');
+            return self::logWarningAndReturn(null, 'Ausgabe von zbarimg mit DOCTYPE verworfen');
         }
 
         $codes = [];

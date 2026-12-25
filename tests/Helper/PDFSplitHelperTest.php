@@ -12,7 +12,9 @@ declare(strict_types=1);
 
 namespace Tests\Helper;
 
+use CommonToolkit\Helper\Platform;
 use PDFToolkit\Helper\{PDFHelper, PDFSplitHelper};
+use Symfony\Component\Process\Process;
 use Tests\Contracts\BaseTestCase;
 
 /**
@@ -54,8 +56,7 @@ final class PDFSplitHelperTest extends BaseTestCase {
 
     protected function tearDown(): void {
         if (isset($this->workDir) && is_dir($this->workDir)) {
-            array_map('unlink', glob($this->workDir . '/*') ?: []);
-            rmdir($this->workDir);
+            PdfProbe::removeDir($this->workDir);
         }
     }
 
@@ -120,5 +121,51 @@ final class PDFSplitHelperTest extends BaseTestCase {
     public function test_empty_page_set_is_rejected(): void {
         $this->assertFalse(PDFSplitHelper::extractPageSet($this->samplePdf, $this->workDir . '/none.pdf', [0, -1]));
         $this->assertFileDoesNotExist($this->workDir . '/none.pdf');
+    }
+
+    /** mutool kappt Bereiche auf das Dokument: Seite 5 von 4 ergab Seite 4 */
+    public function test_pages_outside_the_document_are_rejected(): void {
+        $out = $this->workDir . '/ausserhalb.pdf';
+
+        foreach ([[5, 5], [4, 5], [0, 0], [0, 2], [3, 2]] as [$first, $last]) {
+            $this->assertFalse(PDFSplitHelper::extractPages($this->samplePdf, $out, $first, $last), "$first-$last");
+        }
+        $this->assertFalse(PDFSplitHelper::extractPageSet($this->samplePdf, $out, [1, 9]));
+        $this->assertFileDoesNotExist($out);
+    }
+
+    public function test_split_yields_all_parts(): void {
+        $pages = PDFSplitHelper::splitToPages($this->samplePdf, $this->workDir);
+        $this->assertSame(['page_001.pdf', 'page_002.pdf', 'page_003.pdf', 'page_004.pdf'], array_map('basename', $pages));
+
+        $parts = PDFSplitHelper::splitByPageCount($this->samplePdf, $this->workDir, 3, notes: $notes);
+        $this->assertSame([3, 1], array_map(PDFSplitHelper::getPageCount(...), $parts));
+        $this->assertSame([], $notes);
+    }
+
+    /** Ein lückenhafter Satz sähe aus wie das ganze Dokument */
+    public function test_a_failed_part_leaves_no_partial_set(): void {
+        $mutool = Platform::findExecutable('mutool');
+        if (PHP_OS_FAMILY === 'Windows' || $mutool === null) {
+            $this->markTestSkipped('mutool nicht verfügbar oder keine sh-Skripte');
+        }
+        $bin = $this->workDir . '/bin';
+        $parts = $this->workDir . '/teile';
+        mkdir($bin);
+        $standIns = [
+            'mutool' => 'case " $* " in *" merge "*" 3-3 "*) exit 1;; esac; exec ' . escapeshellarg($mutool) . ' "$@"',
+            'pdftk' => 'exit 1',
+            'pdfseparate' => 'exit 1',
+        ];
+        foreach ($standIns as $tool => $script) {
+            file_put_contents("$bin/$tool", "#!/bin/sh\n$script\n");
+            chmod("$bin/$tool", 0755);
+        }
+
+        $process = new Process([PHP_BINARY, __DIR__ . '/../scripts/split_probe.php', $this->samplePdf, $parts], env: ['PATH' => $bin . ':' . getenv('PATH')], timeout: 120);
+        $process->run();
+
+        $this->assertStringContainsString("[]\n", $process->getOutput(), $process->getErrorOutput());
+        $this->assertSame([], glob($parts . '/*') ?: []);
     }
 }

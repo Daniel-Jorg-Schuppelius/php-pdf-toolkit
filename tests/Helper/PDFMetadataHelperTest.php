@@ -68,6 +68,17 @@ final class PDFMetadataHelperTest extends BaseTestCase {
         $this->assertMatchesRegularExpression('/^Subject:\s+Prüfung$/m', $info);
     }
 
+    public function test_set_works_without_an_info_entry_in_the_source(): void {
+        $source = PagesProbe::build($this->workDir . '/ohne.pdf', []);
+        $this->assertStringNotContainsString('/Info', (string) file_get_contents($source));
+        $output = $this->workDir . '/meta.pdf';
+
+        $this->assertTrue(PDFMetadataHelper::set($source, $output, ['Title' => 'Prüfbericht']));
+
+        $this->assertMatchesRegularExpression('/^Title:\s+Prüfbericht$/m', PdfProbe::info($output));
+        $this->assertSame(3, PdfProbe::pageCount($output));
+    }
+
     public function test_clear_removes_every_entry(): void {
         $withMeta = $this->workDir . '/meta.pdf';
         $this->assertTrue(PDFMetadataHelper::set($this->source, $withMeta, ['Title' => 'Geheim', 'Author' => 'Jemand']));

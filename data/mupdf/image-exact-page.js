@@ -30,7 +30,7 @@ for (var i = 0; i < files.length; i++) {
     var xobjects = out.newDictionary();
     xobjects.put("Im0", out.addImage(image));
     resources.put("XObject", xobjects);
-    var content = "q " + w + " 0 0 " + h + " 0 0 cm /Im0 Do Q";
+    var content = "q " + decimal(w) + " 0 0 " + decimal(h) + " 0 0 cm /Im0 Do Q";
     out.insertPage(-1, out.addPage([0, 0, w, h], 0, resources, content));
 }
 

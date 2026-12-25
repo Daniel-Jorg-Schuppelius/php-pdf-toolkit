@@ -64,7 +64,10 @@ final class PDFMetadataHelper {
     }
 
     /**
-     * Entfernt alle Einträge des Info-Wörterbuchs und den XMP-Strom.
+     * Entfernt alle Einträge des Info-Wörterbuchs und jeden XMP-Strom, auch an
+     * Seiten, Bildern und Formen, dazu die Kameradaten in JPEG-Bildern (Exif
+     * mit Gerät und Aufnahmeort, XMP, Kommentare). Die Bilddaten bleiben
+     * Byte für Byte gleich.
      */
     public static function clear(string $inputPath, string $outputPath): bool {
         return self::run($inputPath, $outputPath, 'clear', '', []);

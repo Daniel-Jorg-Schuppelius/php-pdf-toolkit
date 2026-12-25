@@ -145,6 +145,7 @@ final class TesseractReader implements PDFReaderInterface {
 
     /**
      * @param array<string, mixed> $options
+     * @return string|null Text; '' = gelesen, aber keine Schrift; null = gescheitert
      */
     public function extractText(string $pdfPath, array $options = []): ?string {
         if (!$this->isAvailable()) {
@@ -184,6 +185,7 @@ final class TesseractReader implements PDFReaderInterface {
      *
      * @param array<string, mixed> $options language, psm, qualityCheck,
      *                                      qualityThreshold, auto_select_language
+     * @return string|null Text; null = gescheitert oder keine Schrift
      */
     public function extractTextFromImage(string $imagePath, array $options = []): ?string {
         if ($this->config->getShellExecutable('tesseract') === null) {
@@ -194,11 +196,11 @@ final class TesseractReader implements PDFReaderInterface {
         $autoSelect = $options['auto_select_language'] ?? $this->autoSelectBestLanguage;
         $options['psm'] ??= $this->defaultPsm;
 
-        if ($autoSelect && str_contains($language, '+')) {
-            return $this->extractTextWithBestLanguage($imagePath, $language, $options);
-        }
+        $text = $autoSelect && str_contains($language, '+')
+            ? $this->extractTextWithBestLanguage($imagePath, $language, $options)
+            : $this->extractTextWithLanguage($imagePath, $language, $options);
 
-        return $this->extractTextWithLanguage($imagePath, $language, $options);
+        return $text === '' ? null : $text;
     }
 
     /**
@@ -220,8 +222,10 @@ final class TesseractReader implements PDFReaderInterface {
 
         // Sammle Ergebnisse für jede Sprache
         $results = [];
+        $completed = false;
         foreach ($languageList as $lang) {
             $text = $this->extractTextWithLanguage($pdfPath, $lang, $options);
+            $completed = $completed || $text !== null;
             if ($text !== null && trim($text) !== '') {
                 $results[$lang] = $text;
             }
@@ -235,14 +239,14 @@ final class TesseractReader implements PDFReaderInterface {
 
         if (empty($results)) {
             $this->logDebug("No text extracted with any language from: $pdfPath");
-            return null;
+            return $completed || $combinedText !== null ? '' : null;
         }
 
         // Beste Ergebnis auswählen
         $best = TextQualityAnalyzer::selectBestResult($results);
 
         if (empty($best['text'])) {
-            return null;
+            return '';
         }
 
         $this->logInfo("Selected language '{$best['language']}' with quality score " . round($best['score'], 2));
@@ -267,7 +271,7 @@ final class TesseractReader implements PDFReaderInterface {
 
         $text = $this->extractTextWithSettings($pdfPath, $language, $psm, $dpi);
 
-        if ($text === null || !$qualityCheck) {
+        if ($text === null || $text === '' || !$qualityCheck) {
             return $text;
         }
 
@@ -627,7 +631,7 @@ final class TesseractReader implements PDFReaderInterface {
 
             if (empty($allText)) {
                 $this->logDebug("Tesseract ($language, PSM=$psm, DPI=$dpi) extracted no text from: $pdfPath");
-                return null;
+                return '';
             }
 
             $text = implode("\n\n--- Seite ---\n\n", $allText);
