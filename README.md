@@ -226,7 +226,7 @@ Every external tool runs through `CommonToolkit\Helper\Shell` with a time limit 
 | `VERAPDF` | 300 s | veraPDF (PDF/A compliance) |
 | `PDFCRAFT` | 120 s | PdfCraft CLI (PDF/A fallback) |
 
-Scaled limits are capped at 4 h (`ToolTimeout::MAX`) and never drop below `Shell::getDefaultTimeout()`, so `Shell::setDefaultTimeout(…)` in a worker raises them for long OCR runs. When a limit is hit, the whole process tree is killed and the call reports a failure — OCR never returns the text of the remaining pages as a result; the optimizer and single-page rendering also remove a half-written output file. `PDFOptimizeHelper::compress()` tells a failure (including a time-out) apart from "nothing saved" through its optional by-reference parameter `$failed`.
+Scaled limits are capped at 4 h (`ToolTimeout::MAX`) and never drop below `Shell::getDefaultTimeout()`, so `Shell::setDefaultTimeout(…)` in a worker raises them for long OCR runs. When a limit is hit, the whole process tree is killed and the call reports a failure — OCR never returns the text of the remaining pages as a result, and neither does it when a page fails for any other reason (non-zero exit code, missing output, fewer rendered pages than the PDF has) - nothing is cached then; an empty page is not a failure; the optimizer and single-page rendering also remove a half-written output file. `PDFOptimizeHelper::compress()` tells a failure (including a time-out) apart from "nothing saved" through its optional by-reference parameter `$failed`.
 
 `phpstan.neon.dist` includes the common-toolkit rule that reports direct process calls (`exec`, `proc_open`, backticks, Symfony Process …) outside `Shell`.
 
