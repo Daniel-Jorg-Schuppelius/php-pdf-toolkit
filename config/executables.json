@@ -364,6 +364,32 @@
                 "[OUTPUT]"
             ]
         },
+        "ocrmypdf-force-pages-sidecar": {
+            "path": "ocrmypdf",
+            "required": false,
+            "description": "Wie ocrmypdf-force-pages, dazu die Textausgabe je Seite: sie nennt die Seiten, an denen die Erkennung scheiterte",
+            "package": "ocrmypdf",
+            "arguments": [
+                "-q",
+                "--tesseract-pagesegmode",
+                "[PSM]",
+                "--language",
+                "[LANG]",
+                "--deskew",
+                "--rotate-pages",
+                "--rotate-pages-threshold",
+                "5",
+                "--force-ocr",
+                "--pages",
+                "[PAGES]",
+                "--sidecar",
+                "[SIDECAR]",
+                "--output-type",
+                "pdf",
+                "[INPUT]",
+                "[OUTPUT]"
+            ]
+        },
         "ocrmypdf-optimize": {
             "path": "ocrmypdf",
             "required": false,

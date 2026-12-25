@@ -12,7 +12,7 @@ declare(strict_types=1);
 
 namespace PDFToolkit\Helper;
 
-use CommonToolkit\Helper\FileSystem\File;
+use CommonToolkit\Helper\FileSystem\{File, Folder};
 use CommonToolkit\Helper\Shell;
 use ERRORToolkit\Traits\ErrorLog;
 use InvalidArgumentException;
@@ -40,6 +40,11 @@ use PDFToolkit\Readers\TesseractReader;
  * Seit 0.32.1 startet ocrmypdf nur, wenn jede zu erkennende Seite mit
  * {@see RasterLimit::OCRMYPDF_DPI} unter der Pixelgrenze bleibt
  * ({@see RasterLimit::fits()}); die Auflösung lässt sich OCRmyPDF nicht vorgeben.
+ *
+ * Scheitert Tesseract an einer Seite (Zeitgrenze je Seite, Bild zu groß),
+ * übernimmt ocrmypdf sie ohne Text und endet trotzdem mit 0. Nur die
+ * Textausgabe nennt die Seite; deshalb läuft jeder Aufruf mit Sidecar, und
+ * makeSearchable() meldet die Nummern über $skippedPages.
  */
 final class PDFOcrHelper {
     use ErrorLog;
@@ -50,6 +55,9 @@ final class PDFOcrHelper {
 
     /** ocrmypdf: alle Seiten hatten schon Text (PriorOcrFoundError) */
     public const EXIT_PRIOR_OCR = 6;
+
+    /** ocrmypdf: Platzhalter in der Textausgabe für eine Seite, an der Tesseract scheiterte */
+    private const SKIPPED_PAGE = '[skipped page]';
 
     /**
      * ocrmypdf und Tesseract stehen bereit.
@@ -69,21 +77,29 @@ final class PDFOcrHelper {
      * @param list<string>|null $messages Referenz: Meldungen von ocrmypdf, wenn der Lauf scheiterte
      * @param-out list<string> $messages
      * @param list<int>|null $pages Nur diese Seiten (1-basiert) erkennen, alle anderen
-     *                              bleiben unverändert (--pages); nur mit $forceOcr und
-     *                              ohne Sidecar. Nötig für Seiten, deren Inhalt aus
-     *                              Vektorpfaden besteht: ohne Rasterbild übergeht
-     *                              --skip-text sie ("page has no images - skipping").
+     *                              bleiben unverändert (--pages); nur mit $forceOcr.
+     *                              Nötig für Seiten, deren Inhalt aus Vektorpfaden
+     *                              besteht: ohne Rasterbild übergeht --skip-text sie
+     *                              ("page has no images - skipping").
+     * @param list<int>|null $skippedPages Referenz: Seiten von $inputPath (1-basiert,
+     *                              aufsteigend), an denen die Erkennung scheiterte; sie
+     *                              stehen ohne Text in $outputPath. Leer = jede
+     *                              verlangte Seite wurde gelesen (auch eine ohne Schrift);
+     *                              null = nicht festgestellt (Lauf gescheitert oder
+     *                              keine Textausgabe)
+     * @param-out list<int>|null $skippedPages
      * @return bool true, wenn $outputPath geschrieben wurde. Hatten alle Seiten
      *              schon Text, ist die Ausgabe eine Kopie der Eingabe.
      * @throws InvalidArgumentException wenn die Sprache nicht unterstützt wird
      */
-    public static function makeSearchable(string $inputPath, string $outputPath, bool $forceOcr = false, string $language = self::DEFAULT_LANGUAGE, ?int $psm = null, ?string $sidecarPath = null, ?array &$messages = null, ?array $pages = null): bool {
+    public static function makeSearchable(string $inputPath, string $outputPath, bool $forceOcr = false, string $language = self::DEFAULT_LANGUAGE, ?int $psm = null, ?string $sidecarPath = null, ?array &$messages = null, ?array $pages = null, ?array &$skippedPages = null): bool {
         $messages = [];
+        $skippedPages = null;
         if (!TesseractDataHelper::isSupportedLanguage($language)) {
             self::logErrorAndThrow(InvalidArgumentException::class, 'OCR-Sprache wird nicht unterstützt: ' . $language);
         }
-        if ($pages !== null && (!$forceOcr || $sidecarPath !== null || $pages === [])) {
-            self::logErrorAndThrow(InvalidArgumentException::class, 'Eine Seitenliste geht nur mit erzwungener Texterkennung, ohne Sidecar und nicht leer');
+        if ($pages !== null && (!$forceOcr || $pages === [])) {
+            self::logErrorAndThrow(InvalidArgumentException::class, 'Eine Seitenliste geht nur mit erzwungener Texterkennung und nicht leer');
         }
         // Sprachcode -> Modell (tesseract_models) fuer -l und die Sprachdatenpruefung
         $language = TesseractDataHelper::resolveModels($language);
@@ -99,7 +115,14 @@ final class PDFOcrHelper {
         }
 
         $psm ??= PDFHelper::suggestScanPsm($inputPath, self::configuredPsm());
-        $configKey = ($forceOcr ? 'ocrmypdf-force' : 'ocrmypdf') . ($pages !== null ? '-pages' : '') . ($sidecarPath !== null ? '-sidecar' : '');
+        $configKey = ($forceOcr ? 'ocrmypdf-force' : 'ocrmypdf') . ($pages !== null ? '-pages' : '');
+        // Die Textausgabe braucht es auch ohne Wunsch des Aufrufers: nur sie nennt übersprungene Seiten
+        $textDirectory = null;
+        if ($sidecarPath === null && Config::getInstance()->isExecutableAvailable($configKey . '-sidecar')) {
+            $textDirectory = TempPath::directory('ocrmypdf_text');
+            $sidecarPath = $textDirectory . '/ocr.txt';
+        }
+        $configKey .= $sidecarPath !== null ? '-sidecar' : '';
         $replacements = [
             '[PSM]' => (string) $psm,
             '[LANG]' => $language,
@@ -126,9 +149,19 @@ final class PDFOcrHelper {
 
         $output = [];
         $returnCode = 0;
-        // Frist nach Seitenzahl: ein Haenger endet, grosse Scans laufen durch.
-        // ocrmypdf ruft Ghostscript mit Dateien aus seinem TMPDIR auf (ConfinedTool)
-        $ok = ConfinedTool::execute($configKey, $replacements, $output, $returnCode, ToolTimeout::forOcr($inputPath), outputs: ['[OUTPUT]', '[SIDECAR]'], environment: $environment);
+        $recognized = null;
+        try {
+            // Frist nach Seitenzahl: ein Haenger endet, grosse Scans laufen durch.
+            // ocrmypdf ruft Ghostscript mit Dateien aus seinem TMPDIR auf (ConfinedTool)
+            $ok = ConfinedTool::execute($configKey, $replacements, $output, $returnCode, ToolTimeout::forOcr($inputPath), outputs: ['[OUTPUT]', '[SIDECAR]'], environment: $environment);
+            if ($returnCode === 0 && $sidecarPath !== null && File::exists($sidecarPath)) {
+                $recognized = File::read($sidecarPath);
+            }
+        } finally {
+            if ($textDirectory !== null) {
+                Folder::delete($textDirectory, true);
+            }
+        }
         if ($ok === null) {
             $messages[] = "ocrmypdf ist nicht verfügbar ({$configKey})";
             return self::logDebugAndReturn(false, "ocrmypdf ({$configKey}) nicht verfügbar für: {$inputPath}");
@@ -148,7 +181,44 @@ final class PDFOcrHelper {
             return self::logDebugAndReturn(false, "ocrmypdf ({$configKey}, PSM {$psm}) fehlgeschlagen (Code {$returnCode}) für: {$inputPath}");
         }
 
+        if ($returnCode === self::EXIT_PRIOR_OCR) {
+            $skippedPages = [];
+        } elseif ($recognized !== null) {
+            $skippedPages = self::skippedPages($recognized);
+        }
+        if ($skippedPages === null || $skippedPages !== []) {
+            self::logWarning($skippedPages === null
+                ? "ocrmypdf ohne Textausgabe, übersprungene Seiten nicht feststellbar: {$inputPath}"
+                : 'Texterkennung an Seite ' . self::pageList($skippedPages) . " gescheitert, ohne Text übernommen: {$inputPath}");
+        }
+
         return self::logDebugAndReturn(true, "ocrmypdf ({$configKey}, PSM {$psm}): " . basename($inputPath) . ' -> durchsuchbares PDF');
+    }
+
+    /**
+     * Seiten, die ocrmypdf in seiner Textausgabe (--sidecar) als gescheitert
+     * führt. Je Seite steht ein Abschnitt, dazwischen ein Seitenvorschub; nicht
+     * verlangte oder schon lesbare Seiten stehen als "[OCR skipped on page(s) 4-6]"
+     * zusammen in einem (ältere Versionen einzeln: "[OCR skipped on page 4]").
+     *
+     * @return list<int> 1-basiert, aufsteigend
+     */
+    public static function skippedPages(string $sidecarText): array {
+        $skipped = [];
+        $page = 1;
+        foreach (explode("\f", $sidecarText) as $part) {
+            $part = trim($part);
+            if (preg_match('/^\[OCR skipped on page(?:\(s\))? (\d+)(?:-(\d+))?\]$/', $part, $range) === 1) {
+                $page = (int) ($range[2] ?? $range[1]) + 1;
+                continue;
+            }
+            if ($part === self::SKIPPED_PAGE) {
+                $skipped[] = $page;
+            }
+            $page++;
+        }
+
+        return $skipped;
     }
 
     /** PSM-Standard aus PDFSettings (`ocrmypdf_psm`). */

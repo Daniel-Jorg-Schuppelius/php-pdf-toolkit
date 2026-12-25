@@ -47,7 +47,9 @@ interface PDFReaderInterface {
      *
      * @param string $pdfPath Absoluter Pfad zur PDF-Datei
      * @param array<string, mixed> $options Optionale Konfiguration (z.B. Sprache für OCR)
-     * @return string|null Extrahierter Text oder null wenn fehlgeschlagen
+     * @return string|null Extrahierter Text oder null wenn fehlgeschlagen; ein OCR-Reader
+     *                     liefert '' für ein Dokument, das er gelesen hat, ohne Schrift zu
+     *                     finden ({@see \PDFToolkit\Entities\PDFDocument::ocrFailed()})
      */
     public function extractText(string $pdfPath, array $options = []): ?string;
 

@@ -22,7 +22,7 @@ use Tests\Contracts\BaseTestCase;
  */
 class PDFOcrHelperTest extends BaseTestCase {
     /** Die ocrmypdf-Einträge mit Texterkennung - einer je Modus (skip/force, mit/ohne Sidecar) */
-    private const OCR_ENTRIES = ['ocrmypdf', 'ocrmypdf-sidecar', 'ocrmypdf-force', 'ocrmypdf-force-sidecar', 'ocrmypdf-force-pages'];
+    private const OCR_ENTRIES = ['ocrmypdf', 'ocrmypdf-sidecar', 'ocrmypdf-force', 'ocrmypdf-force-sidecar', 'ocrmypdf-force-pages', 'ocrmypdf-force-pages-sidecar'];
 
     /** Schalter, die nur den Modus bestimmen und deshalb je Eintrag abweichen */
     private const MODE_SWITCHES = ['--skip-text', '--force-ocr', '--sidecar', '[SIDECAR]', '--pages', '[PAGES]'];

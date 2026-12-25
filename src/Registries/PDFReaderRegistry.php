@@ -246,6 +246,8 @@ final class PDFReaderRegistry {
      *   - 'preferredReader': PDFReaderType – diesen Reader bevorzugt verwenden.
      *                        Bei Erfolg wird sofort das Ergebnis zurückgegeben.
      *                        Bei Fehler/nicht verfügbar: normaler Ablauf als Fallback.
+     * @return PDFDocument Ohne Text sagt {@see PDFDocument::ocrFailed()}, ob die Texterkennung
+     *                     scheiterte oder das Dokument keine Schrift trägt
      * @throws InvalidArgumentException wenn die Datei nicht existiert
      */
     public function extractText(string $pdfPath, array $options = []): PDFDocument {
@@ -262,6 +264,8 @@ final class PDFReaderRegistry {
         $forceOcr = $options['forceOcr'] ?? false;
         $qualityCheck = $options['qualityCheck'] ?? $this->getQualityCheckSetting();
         $qualityThreshold = $options['qualityThreshold'] ?? $this->getQualityThresholdSetting();
+
+        $ocrFailed = false;
 
         // Prüfen ob das PDF eingebetteten Text hat
         $hasEmbeddedText = PDFHelper::hasEmbeddedText($pdfPath);
@@ -305,18 +309,19 @@ final class PDFReaderRegistry {
             // Kein eingebetteter Text oder OCR erzwungen -> OCR verwenden
             $this->logDebug($forceOcr ? "OCR forced by option" : "PDF likely scanned, using OCR readers");
 
-            $ocrResult = $this->extractWithOcrReaders($pdfPath, $options);
+            $ocrResult = $this->extractWithOcrReaders($pdfPath, $options, $ocrFailed);
             if ($ocrResult !== null) {
                 return $ocrResult;
             }
         }
 
-        $this->logWarning("No reader could extract text from: $pdfPath");
+        $this->logWarning(($ocrFailed ? 'OCR failed, no text from: ' : 'No reader could extract text from: ') . $pdfPath);
         return new PDFDocument(
             text: null,
             reader: null,
             isScanned: false,
-            sourcePath: $pdfPath
+            sourcePath: $pdfPath,
+            metadata: $ocrFailed ? [PDFDocument::META_OCR_FAILED => true] : []
         );
     }
 
@@ -366,8 +371,12 @@ final class PDFReaderRegistry {
      *   und das beste Ergebnis zurückgegeben.
      *
      * @param array<string, mixed> $options
+     * @param bool $failed Referenz: true, wenn kein OCR-Reader durchlief - ein Reader, der
+     *                     nur keine Schrift fand, liefert '' und gilt als durchgelaufen
+     * @param-out bool $failed
      */
-    private function extractWithOcrReaders(string $pdfPath, array $options): ?PDFDocument {
+    private function extractWithOcrReaders(string $pdfPath, array $options, bool &$failed = false): ?PDFDocument {
+        $failed = true;
         $qualityCheck = $options['qualityCheck'] ?? $this->getQualityCheckSetting();
         $qualityThreshold = $options['qualityThreshold'] ?? $this->getQualityThresholdSetting();
 
@@ -380,6 +389,7 @@ final class PDFReaderRegistry {
             }
 
             $text = $reader->extractText($pdfPath, $options);
+            $failed = $failed && $text === null;
             if ($text === null || trim($text) === '') {
                 continue;
             }
