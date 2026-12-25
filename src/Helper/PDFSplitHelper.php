@@ -16,6 +16,7 @@ use CommonToolkit\Helper\FileSystem\{File, Folder};
 use CommonToolkit\Helper\Shell;
 use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Config\Config;
+use PDFToolkit\Enums\PdfToolNote;
 
 /**
  * Helper-Klasse für das Aufteilen von PDF-Dateien.
@@ -25,6 +26,11 @@ use PDFToolkit\Config\Config;
  * poppler (pdfseparate + pdfunite) - poppler zieht bei Word-PDFs mit
  * seitenübergreifenden Verweisen das ganze Dokument mit (16 Seiten aus einer
  * 13,5-MB-Datei: 44,5 MB statt 434 KB mit mutool).
+ *
+ * `mutool merge` übernimmt nur den Seiteninhalt. Trägt die Datei Anmerkungen
+ * (Formularfelder, Stempel, Kommentare, Verknüpfungen) oder ausgeblendete
+ * Ebenen, löst deshalb {@see PDFPageHelper::extract()} die Seiten heraus;
+ * mutool merge ist dann der letzte Weg, mit {@see PdfToolNote::AnnotationsLost}.
  */
 final class PDFSplitHelper {
     use ErrorLog;
@@ -36,76 +42,27 @@ final class PDFSplitHelper {
      * @param string $outputPath Pfad zur Ziel-PDF
      * @param int $firstPage Erste Seite (1-basiert)
      * @param int $lastPage Letzte Seite (1-basiert)
-     * @return bool true bei Erfolg
+     * @param list<PdfToolNote>|null $notes Hinweise zum Ergebnis
+     * @param-out list<PdfToolNote> $notes
+     * @return bool true bei Erfolg; false auch, wenn es eine der Seiten nicht gibt
      */
     public static function extractPages(
         string $inputPath,
         string $outputPath,
         int $firstPage,
-        int $lastPage
+        int $lastPage,
+        ?array &$notes = null
     ): bool {
-        if (!File::exists($inputPath)) {
-            self::logError('PDF-Datei nicht gefunden', ['path' => $inputPath]);
+        $notes = [];
+        if (!self::isUsable($inputPath)) {
+            return false;
+        }
+        if ($firstPage > $lastPage || !self::hasPages($inputPath, $firstPage, $lastPage)) {
+            self::logError('Seitenbereich gibt es nicht', ['path' => $inputPath, 'firstPage' => $firstPage, 'lastPage' => $lastPage]);
             return false;
         }
 
-        if (!PDFHelper::isValidPdf($inputPath)) {
-            self::logError('Ungültige PDF-Datei', ['path' => $inputPath]);
-            return false;
-        }
-
-        if (self::extractWithMutool($inputPath, $outputPath, "{$firstPage}-{$lastPage}", $lastPage - $firstPage + 1)) {
-            return true;
-        }
-
-        if (!self::isAvailable()) {
-            // Ohne pdftk übernimmt poppler: pdfseparate vereinzelt, pdfunite fügt
-            // wieder zusammen. Gleiche Ausgabe, nur zwei Werkzeuge statt einem.
-            if (self::isPopplerAvailable()) {
-                return self::extractPagesWithPoppler($inputPath, $outputPath, range($firstPage, $lastPage));
-            }
-            self::logError('Weder pdftk noch poppler (pdfseparate + pdfunite) verfügbar');
-            return false;
-        }
-
-        $pageRange = "{$firstPage}-{$lastPage}";
-
-        $config = Config::getInstance();
-        $command = $config->buildCommand('pdftk-cat', [
-            '[INPUT]' => $inputPath,
-            '[PAGE-RANGE]' => $pageRange,
-            '[OUTPUT]' => $outputPath,
-        ]);
-
-        if ($command === null) {
-            self::logError('Konnte pdftk-cat Befehl nicht erstellen');
-            return false;
-        }
-
-        $output = [];
-        $returnCode = 0;
-        if (!Shell::executeShellCommand($command, $output, $returnCode, timeout: ToolTimeout::forSize($inputPath)) || $returnCode !== 0) {
-            self::logError('PDF-Seitenextraktion fehlgeschlagen', [
-                'returnCode' => $returnCode,
-                'output' => implode("\n", $output),
-                'pageRange' => $pageRange,
-            ]);
-            return false;
-        }
-
-        if (!File::exists($outputPath)) {
-            self::logError('Extrahierte PDF wurde nicht erstellt', ['path' => $outputPath]);
-            return false;
-        }
-
-        self::logInfo('PDF-Seiten erfolgreich extrahiert', [
-            'input' => $inputPath,
-            'output' => $outputPath,
-            'pages' => $pageRange,
-            'size' => File::size($outputPath),
-        ]);
-
-        return true;
+        return self::extract($inputPath, $outputPath, range($firstPage, $lastPage), ["{$firstPage}-{$lastPage}"], $notes);
     }
 
     /**
@@ -114,33 +71,17 @@ final class PDFSplitHelper {
      * @param string $inputPath Pfad zur Quell-PDF
      * @param string $outputDir Verzeichnis für die einzelnen Seiten
      * @param string $filenamePattern Dateiname-Pattern mit %d Platzhalter für Seitennummer
-     * @return string[] Pfade der erzeugten Dateien, leer bei Fehler
+     * @param list<PdfToolNote>|null $notes Hinweise zu den Teilen, jeder einmal
+     * @param-out list<PdfToolNote> $notes
+     * @return string[] Pfade der erzeugten Dateien; leer bei Fehler, auch wenn nur ein Teil scheitert
      */
     public static function splitToPages(
         string $inputPath,
         string $outputDir,
-        string $filenamePattern = 'page_%03d.pdf'
+        string $filenamePattern = 'page_%03d.pdf',
+        ?array &$notes = null
     ): array {
-        $pageCount = self::getPageCount($inputPath);
-        if ($pageCount === null || $pageCount === 0) {
-            return [];
-        }
-
-        Folder::create($outputDir);
-        $outputFiles = [];
-
-        for ($page = 1; $page <= $pageCount; $page++) {
-            $filename = sprintf($filenamePattern, $page);
-            $outputPath = $outputDir . '/' . $filename;
-
-            if (self::extractPages($inputPath, $outputPath, $page, $page)) {
-                $outputFiles[] = $outputPath;
-            } else {
-                self::logError('Fehler beim Extrahieren von Seite', ['page' => $page]);
-            }
-        }
-
-        return $outputFiles;
+        return self::splitByPageCount($inputPath, $outputDir, 1, $filenamePattern, $notes);
     }
 
     /**
@@ -150,42 +91,47 @@ final class PDFSplitHelper {
      * @param string $outputDir Verzeichnis für die Teile
      * @param int $pagesPerFile Seiten pro Datei
      * @param string $filenamePattern Dateiname-Pattern mit %d Platzhalter für Teilnummer
-     * @return string[] Pfade der erzeugten Dateien, leer bei Fehler
+     * @param list<PdfToolNote>|null $notes Hinweise zu den Teilen, jeder einmal
+     * @param-out list<PdfToolNote> $notes
+     * @return string[] Pfade der erzeugten Dateien; leer bei Fehler, auch wenn nur ein Teil scheitert
      */
     public static function splitByPageCount(
         string $inputPath,
         string $outputDir,
         int $pagesPerFile,
-        string $filenamePattern = 'part_%03d.pdf'
+        string $filenamePattern = 'part_%03d.pdf',
+        ?array &$notes = null
     ): array {
+        $notes = [];
         $pageCount = self::getPageCount($inputPath);
         if ($pageCount === null || $pageCount === 0) {
             return [];
         }
 
-        if ($pagesPerFile < 1) {
-            $pagesPerFile = 1;
-        }
-
+        $pagesPerFile = max(1, $pagesPerFile);
         Folder::create($outputDir);
         $outputFiles = [];
-        $partNumber = 1;
 
         for ($startPage = 1; $startPage <= $pageCount; $startPage += $pagesPerFile) {
             $endPage = min($startPage + $pagesPerFile - 1, $pageCount);
-            $filename = sprintf($filenamePattern, $partNumber);
-            $outputPath = $outputDir . '/' . $filename;
+            $outputPath = $outputDir . '/' . sprintf($filenamePattern, count($outputFiles) + 1);
 
-            if (self::extractPages($inputPath, $outputPath, $startPage, $endPage)) {
-                $outputFiles[] = $outputPath;
-            } else {
-                self::logError('Fehler beim Extrahieren der Seiten', [
-                    'startPage' => $startPage,
-                    'endPage' => $endPage,
-                ]);
+            if (!self::extractPages($inputPath, $outputPath, $startPage, $endPage, $partNotes)) {
+                self::logError('Aufteilen abgebrochen, ein Teil fehlt', ['startPage' => $startPage, 'endPage' => $endPage]);
+                // Kein lückenhafter Satz: Er sähe aus wie das ganze Dokument
+                foreach ($outputFiles as $file) {
+                    File::delete($file);
+                }
+                $notes = [];
+
+                return [];
             }
-
-            $partNumber++;
+            $outputFiles[] = $outputPath;
+            foreach ($partNotes as $note) {
+                if (!in_array($note, $notes, true)) {
+                    $notes[] = $note;
+                }
+            }
         }
 
         return $outputFiles;
@@ -236,6 +182,7 @@ final class PDFSplitHelper {
         $config = Config::getInstance();
         return $config->isExecutableAvailable('pdftk-cat');
     }
+
     /**
      * Extrahiert eine beliebige Seitenmenge in der angegebenen Reihenfolge,
      * etwa alle Querformatseiten einer Datei. Seiten dürfen sich wiederholen.
@@ -243,14 +190,29 @@ final class PDFSplitHelper {
      * @param string $inputPath Pfad zur Quell-PDF
      * @param string $outputPath Pfad zur Ziel-PDF
      * @param list<int> $pages 1-basierte Seitennummern in Zielreihenfolge
-     * @return bool true bei Erfolg
+     * @param list<PdfToolNote>|null $notes Hinweise zum Ergebnis
+     * @param-out list<PdfToolNote> $notes
+     * @return bool true bei Erfolg; false auch, wenn es eine der Seiten nicht gibt
      */
-    public static function extractPageSet(string $inputPath, string $outputPath, array $pages): bool {
+    public static function extractPageSet(string $inputPath, string $outputPath, array $pages, ?array &$notes = null): bool {
+        $notes = [];
         $pages = array_values(array_filter(array_map('intval', $pages), static fn (int $page): bool => $page >= 1));
         if ($pages === []) {
             self::logError('Keine Seiten zum Extrahieren angegeben', ['path' => $inputPath]);
             return false;
         }
+        if (!self::isUsable($inputPath)) {
+            return false;
+        }
+        if (!self::hasPages($inputPath, min($pages), max($pages))) {
+            self::logError('Seite gibt es nicht', ['path' => $inputPath, 'pages' => $pages]);
+            return false;
+        }
+
+        return self::extract($inputPath, $outputPath, $pages, array_map('strval', $pages), $notes);
+    }
+
+    private static function isUsable(string $inputPath): bool {
         if (!File::exists($inputPath)) {
             self::logError('PDF-Datei nicht gefunden', ['path' => $inputPath]);
             return false;
@@ -259,16 +221,57 @@ final class PDFSplitHelper {
             self::logError('Ungültige PDF-Datei', ['path' => $inputPath]);
             return false;
         }
-        if (self::extractWithMutool($inputPath, $outputPath, implode(',', $pages), count($pages))) {
+
+        return true;
+    }
+
+    /**
+     * mutool merge kappt Seitenbereiche stillschweigend auf das Dokument:
+     * Seite 5 einer dreiseitigen Datei ergäbe Seite 3.
+     */
+    private static function hasPages(string $inputPath, int $lowest, int $highest): bool {
+        $count = PDFPageExtrasHelper::inspect($inputPath)['pages'] ?? self::getPageCount($inputPath);
+
+        return $lowest >= 1 && $count !== null && $highest <= $count;
+    }
+
+    /**
+     * Ein Werkzeug nach dem anderen; ein gescheitertes hinterlässt nichts.
+     *
+     * @param list<int> $pages
+     * @param list<string> $ranges dieselben Seiten in der Schreibweise von mutool und pdftk ("2-5" oder "1", "3")
+     * @param list<PdfToolNote> $notes
+     */
+    private static function extract(string $inputPath, string $outputPath, array $pages, array $ranges, array &$notes): bool {
+        $expected = count($pages);
+        $extras = PDFPageExtrasHelper::inspect($inputPath);
+        $hasExtras = $extras !== null && $extras['annotations'] + $extras['hiddenLayers'] > 0;
+        if ($hasExtras && PDFPageHelper::extract($inputPath, $outputPath, $pages, $notes) === $expected) {
             return true;
         }
-        if (self::isAvailable()) {
-            return self::extractPageSetWithPdftk($inputPath, $outputPath, $pages);
+        $notes = [];
+        if ($hasExtras && $extras['hiddenLayers'] > 0) {
+            // Die übrigen Werkzeuge vergessen, was ausgeblendet ist: Es würde sichtbar
+            self::logError('PDF-Seiten ließen sich nicht herauslösen, ausgeblendete Ebenen würden sichtbar', ['input' => $inputPath, 'pages' => $ranges]);
+
+            return false;
         }
-        if (self::isPopplerAvailable()) {
-            return self::extractPagesWithPoppler($inputPath, $outputPath, $pages);
+        if (!$hasExtras && self::extractWithMutool($inputPath, $outputPath, implode(',', $ranges), $expected)) {
+            return true;
         }
-        self::logError('Weder pdftk noch poppler (pdfseparate + pdfunite) verfügbar');
+        if (self::isAvailable() && self::extractWithPdftk($inputPath, $outputPath, $ranges)) {
+            return true;
+        }
+        if (self::isPopplerAvailable() && self::extractPagesWithPoppler($inputPath, $outputPath, $pages)) {
+            return true;
+        }
+        if ($hasExtras && self::extractWithMutool($inputPath, $outputPath, implode(',', $ranges), $expected)) {
+            $notes = [PdfToolNote::AnnotationsLost];
+
+            return true;
+        }
+        self::logError('PDF-Seiten ließen sich mit keinem Werkzeug herauslösen', ['input' => $inputPath, 'pages' => $ranges]);
+
         return false;
     }
 
@@ -316,35 +319,36 @@ final class PDFSplitHelper {
     }
 
     /**
-     * pdftk kennt beliebige Seitenlisten direkt: `cat 1 3 5`.
+     * pdftk kennt Bereiche und beliebige Seitenlisten: `cat 1 3-5`.
      *
-     * @param list<int> $pages
+     * @param list<string> $ranges
      */
-    private static function extractPageSetWithPdftk(string $inputPath, string $outputPath, array $pages): bool {
-        $pdftk = Config::getInstance()->getExecutablePathWithFallback('pdftk');
-        $parts = [escapeshellarg($pdftk), escapeshellarg($inputPath), 'cat'];
-        foreach ($pages as $page) {
-            $parts[] = (string) $page;
+    private static function extractWithPdftk(string $inputPath, string $outputPath, array $ranges): bool {
+        $command = Config::getInstance()->buildCommand('pdftk-cat', [
+            '[INPUT]' => $inputPath,
+            '[PAGE-RANGE]' => $ranges,
+            '[OUTPUT]' => $outputPath,
+        ]);
+        if ($command === null) {
+            self::logError('Konnte pdftk-cat Befehl nicht erstellen');
+            return false;
         }
-        $parts[] = 'output';
-        $parts[] = escapeshellarg($outputPath);
 
         $output = [];
         $returnCode = 0;
-        if (!Shell::executeShellCommand(implode(' ', $parts), $output, $returnCode, timeout: ToolTimeout::forSize($inputPath)) || $returnCode !== 0) {
-            self::logError('PDF-Seitenauswahl (pdftk) fehlgeschlagen', [
-                'returnCode' => $returnCode,
-                'output' => implode("\n", $output),
-                'pages' => $pages,
-            ]);
-            return false;
+        if (Shell::executeShellCommand($command, $output, $returnCode, timeout: ToolTimeout::forSize($inputPath)) && $returnCode === 0 && File::exists($outputPath)) {
+            return true;
         }
-        if (!File::exists($outputPath)) {
-            self::logError('Extrahierte PDF wurde nicht erstellt', ['path' => $outputPath]);
-            return false;
+        self::logError('PDF-Seitenauswahl (pdftk) fehlgeschlagen', [
+            'returnCode' => $returnCode,
+            'output' => implode("\n", $output),
+            'pages' => $ranges,
+        ]);
+        if (File::exists($outputPath)) {
+            File::delete($outputPath);
         }
 
-        return true;
+        return false;
     }
 
     /**
@@ -372,7 +376,7 @@ final class PDFSplitHelper {
             }
 
             if (count($singles) === 1) {
-                return copy($singles[0], $outputPath);
+                return File::copyStream($singles[0], $outputPath);
             }
 
             $parts = [escapeshellarg($pdfunite)];

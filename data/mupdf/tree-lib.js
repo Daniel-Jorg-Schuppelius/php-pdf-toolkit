@@ -652,7 +652,8 @@ function emptyObject(obj) {
 //   pages     - die Seiten des Ergebnisses (Verweise)
 //   gonePages - die weggefallenen
 //   owners    - { Objektnummer der Seite: resourceOwner() } vor dem Umbau
-//   extract   - Teil einer Datei: vom Dokument bleiben nur Formular und Ebenen
+//   extract   - Teil einer Datei: vom Dokument bleiben nur Formular, Ebenen,
+//               Lesezeichen und benannte Ziele
 // Liefert { gone: [Objektnummer, ...], unsure: true, wenn sich nicht pruefen
 // liess, ob gemeinsame Ressourcen noch gebraucht werden }.
 function cutPages(doc, root, trailer, pages, gonePages, owners, extract) {
@@ -675,13 +676,21 @@ function cutPages(doc, root, trailer, pages, gonePages, owners, extract) {
 
     cutSharedResources(cut, pages, gonePages, owners);
     if (cut.extract) {
-        var KEEP = { Type: 1, Version: 1, Pages: 1, AcroForm: 1, OCProperties: 1, Lang: 1, ViewerPreferences: 1, Extensions: 1 };
+        var KEEP = { Type: 1, Version: 1, Pages: 1, AcroForm: 1, OCProperties: 1, Lang: 1, ViewerPreferences: 1, Extensions: 1, Outlines: 1, Dests: 1, PageMode: 1 };
         var drop = [];
         // Benannte Ziele zuerst: Verknuepfungen auf fremde Seiten fallen weg
         cutDestinations(cut);
+        cutOutline(cut);
+        var names = root.get("Names");
+        var targets = isMissing(names) || !names.isDictionary() ? null : names.get("Dests");
+        if (!isMissing(targets)) {
+            var onlyTargets = cut.doc.newDictionary();
+            onlyTargets.put("Dests", targets);
+            root.put("Names", onlyTargets);
+            KEEP.Names = 1;
+        }
         eachEntry(root, function (key) { if (!KEEP[key]) drop.push(key); });
         for (var d = 0; d < drop.length; d++) root.delete(drop[d]);
-        if (hasKey(trailer, "Info")) trailer.delete("Info");
         for (p = 0; p < pages.length; p++) if (hasKey(pages[p], "StructParents")) pages[p].delete("StructParents");
     } else {
         cutDestinations(cut);

@@ -13,7 +13,7 @@ declare(strict_types=1);
 namespace Tests\Helper;
 
 use PDFToolkit\Enums\PdfToolNote;
-use PDFToolkit\Helper\{PDFCropHelper, PDFPageExtrasHelper, PDFPageHelper};
+use PDFToolkit\Helper\{PDFCropHelper, PDFPageExtrasHelper, PDFPageHelper, PDFSplitHelper};
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Contracts\BaseTestCase;
 
@@ -154,6 +154,78 @@ final class PDFPageExtrasTest extends BaseTestCase {
         $this->assertSame(1, PDFPageHelper::nup($source, $this->file('blatt'), 4, 'a4', 5, 'auto', false, $notes));
         $this->assertSame([], $notes);
         $this->assertNull(PDFPageExtrasHelper::inspect($this->file('fehlt')));
+    }
+
+    #[DataProvider('sources')]
+    public function test_extracted_pages_keep_fields_stamps_and_hidden_state(bool $drawn): void {
+        $source = ExtrasProbe::build($this->file('quelle'), 3, true, $drawn);
+        $output = $this->file('teil');
+
+        $this->assertTrue(PDFSplitHelper::extractPages($source, $output, 1, 2, $notes));
+
+        $this->assertSame([], $notes);
+        // Je Seite Feld, Stempel und ausgeblendeter Kommentar; auf Seite 1 dazu die Verknüpfung auf Seite 2
+        $this->assertSame(['pages' => 2, 'annotations' => 7, 'hiddenLayers' => 1], PDFPageExtrasHelper::inspect($output));
+        foreach ([1, 2] as $page) {
+            $this->assertWords($source, $page, $output, $page, 1.0, 0.0, 0.0);
+        }
+        $this->assertNull(ExtrasProbe::wordAt($output, 1, ExtrasProbe::HIDDEN), 'Die Ebene bleibt ausgeblendet');
+        foreach (['Seite 3', 'Wert3', 'Stempel3', 'feld3'] as $gone) {
+            $this->assertFalse(PagesProbe::carries($output, $gone), "$gone gehört nicht zum Teil");
+        }
+        $this->assertStringContainsString('feld2', PagesProbe::everything($output), 'Das Feld bleibt ausfüllbar');
+    }
+
+    public function test_extracted_pages_keep_their_bookmarks_and_targets(): void {
+        $source = PagesProbe::build($this->file('quelle'), ['outline', 'dests', 'links', 'form', 'note', 'struct', 'openaction', 'shared-resources']);
+        file_put_contents($source, str_replace('/Root 1 0 R >>', '/Root 1 0 R /Info << /Title (Gesamtakte) >> >>', (string) file_get_contents($source)));
+        $output = $this->file('teil');
+
+        $this->assertTrue(PDFSplitHelper::extractPageSet($source, $output, [3, 1], $notes));
+
+        $this->assertSame([], $notes);
+        $this->assertSame(2, PdfProbe::pageCount($output));
+        $this->assertStringContainsString('Seite 3', PdfProbe::pageText($output, 1));
+        $this->assertStringContainsString('Briefkopf', PdfProbe::pageText($output, 2));
+        $outline = PdfProbe::outline($output);
+        $this->assertStringContainsString('Kapitel 1', $outline);
+        $this->assertStringContainsString('Kapitel 3', $outline);
+        $this->assertStringContainsString('Ziel 3', PagesProbe::everything($output));
+        $this->assertFalse(PagesProbe::carries($output), 'Von Seite 2 bleibt nichts, auch kein Lesezeichen');
+        $this->assertFalse(PagesProbe::carries($output, 'Gesamtakte'), 'Dokumentangaben der Quelle gehören nicht zum Teil');
+        $this->assertSame(0, PagesProbe::strayPages($output));
+    }
+
+    /**
+     * Seiten mit gemeinsamen direkten Wörterbüchern: Beim Neuzählen zeigten die
+     * Verweise darin danach auf fremde Objekte.
+     */
+    public function test_extracted_pages_keep_shared_resources_intact(): void {
+        $objects = [
+            1 => '<< /Type /Catalog /Pages 2 0 R >>',
+            2 => '<< /Type /Pages /Kids [10 0 R 11 0 R 12 0 R] /Count 3 /MediaBox [0 0 400 400] >>',
+            20 => '<< /ProcSet [/PDF /Text] /Font << /F1 30 0 R /F2 31 0 R >> /ExtGState << /GS1 32 0 R >> >>',
+            30 => '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+            31 => '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>',
+            32 => '<< /Type /ExtGState /ca 1 >>',
+        ];
+        foreach ([1, 2, 3] as $page) {
+            $objects[9 + $page] = sprintf('<< /Type /Page /Parent 2 0 R /Resources 20 0 R /Contents %d 0 R /Annots [%d 0 R] >>', 12 + $page, 15 + $page);
+            $objects[12 + $page] = PagesProbe::stream('', "/GS1 gs BT /F1 12 Tf 40 360 Td (Blatt$page) Tj ET BT /F2 12 Tf 40 330 Td (Betrag$page) Tj ET");
+            $objects[15 + $page] = '<< /Type /Annot /Subtype /Link /Rect [40 355 100 375] /Border [0 0 0] /A << /S /URI /URI (https://example.org/) >> >>';
+        }
+        $source = PagesProbe::write($this->file('quelle'), $objects);
+        $output = $this->file('teil');
+
+        $this->assertTrue(PDFSplitHelper::extractPages($source, $output, 2, 3));
+
+        foreach ([1, 2] as $page) {
+            foreach (['F1' => 'Helvetica', 'F2' => 'Courier'] as $font => $name) {
+                $this->assertStringContainsString($name, PdfProbe::object($output, "pages/$page/Resources/Font/$font"));
+            }
+            $this->assertStringContainsString('ExtGState', PdfProbe::object($output, "pages/$page/Resources/ExtGState/GS1"));
+            $this->assertWords($source, $page + 1, $output, $page, 1.0, 0.0, 0.0, ['Blatt' . ($page + 1), 'Betrag' . ($page + 1)]);
+        }
     }
 
     /**

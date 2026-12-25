@@ -17,9 +17,9 @@
 // ganz weg, mit allem, was zu ihnen gehoert (tree-lib.js, cutPages); an der
 // gespeicherten Datei wird nachgesehen, dass nichts davon uebrig ist.
 //
-// extract: Die Seiten sind ein Teil der Datei. Vom Dokument selbst bleiben nur
-// das Formular (Felder dieser Seiten) und die Ebenen, nicht aber Metadaten,
-// Lesezeichen, Anhaenge, Strukturbaum und Skripte.
+// extract: Die Seiten werden eine eigene Datei. Vom Dokument selbst bleiben das
+// Formular (Felder dieser Seiten), die Ebenen, Lesezeichen und benannte Ziele,
+// nicht aber Metadaten, Anhaenge, Strukturbaum, Skripte und Zugriffsschutz.
 //
 // Nichts wird gerendert: Jede Zielseite nutzt den Inhaltsstrom der Quellseite.
 // Ausgabe: Zeilen "note <kennung>" fuer Hinweise, zuletzt die Seitenzahl.
@@ -36,7 +36,7 @@ if (args.length < 3) fail("zu wenige Argumente");
 var input = args[0];
 var output = args[1];
 var sequence = String(args[2]).split(",");
-var extract = args.length > 3 && args[3] === "extract";
+var extract = args.length > 3 && args[3] === "extract"; // dahinter eine Arbeitsdatei
 
 var doc = openPdf(input);
 var trailer = doc.getTrailer();
@@ -110,10 +110,22 @@ setPageTree(doc, root, list);
 var removed = null;
 if (gonePages.length > 0 || extract) removed = cutPages(doc, root, trailer, list, gonePages, owners, extract);
 
-// garbage ohne compact: die Objektnummern gelten in der Ausgabe weiter
-doc.save(output, "garbage,compress");
+if (extract) {
+    // Ein Teil traegt nur, was seine Seiten brauchen: neu durchgezaehlt, sonst haette
+    // jede herausgeloeste Seite die Objekttabelle der ganzen Quelle. Dafuer wird er
+    // zwischendurch gespeichert und neu gelesen - nach dem Umbau teilen sich Seiten
+    // Woerterbuecher, und "compact" zaehlte die Verweise darin mehrfach um.
+    if (args.length < 5) fail("Arbeitsdatei fehlt");
+    var end = doc.getTrailer(); // "trailer" ist seit der ersten Aenderung alt
+    if (hasKey(end, "Info")) end.delete("Info");
+    doc.save(args[4], "garbage,decrypt");
+    new PDFDocument(args[4]).save(output, "garbage=compact,compress");
+} else {
+    // garbage ohne compact: die Objektnummern gelten in der Ausgabe weiter
+    doc.save(output, "garbage,compress");
+}
 if (removed !== null) {
-    var left = strayObjects(output, removed.gone);
+    var left = strayObjects(output, extract ? [] : removed.gone);
     if (left.length > 0) fail("entfernte Seiten stehen noch in der Datei (" + left.length + " Objekte)");
     if (removed.unsure) print("note shared-resources");
 }

@@ -556,7 +556,7 @@
         "mutool-page-arrange": {
             "path": "mutool",
             "required": false,
-            "description": "MuPDF: Seiten anordnen, drehen, weglassen, verdoppeln (data/mupdf/page-arrange.js)",
+            "description": "MuPDF: Seiten anordnen, drehen, weglassen, verdoppeln (data/mupdf/page-arrange.js); [MODE] extract loest sie als eigene Datei heraus",
             "package": "mupdf-tools",
             "arguments": [
                 "run",
@@ -564,7 +564,8 @@
                 "[LIB]",
                 "[INPUT]",
                 "[OUTPUT]",
-                "[SEQUENCE]"
+                "[SEQUENCE]",
+                "[MODE]"
             ]
         },
         "mutool-page-extras": {

@@ -96,6 +96,7 @@ final class PDFPageHelper {
             '[INPUT]' => $inputPath,
             '[OUTPUT]' => $outputPath,
             '[SEQUENCE]' => $text,
+            '[MODE]' => [],
         ], notes: $notes);
         if ($pages === null || !File::exists($outputPath)) {
             return null;
@@ -104,6 +105,39 @@ final class PDFPageHelper {
         self::logInfo('PDF-Seiten angeordnet', ['input' => $inputPath, 'pages' => $pages]);
 
         return $pages;
+    }
+
+    /**
+     * Löst Seiten als eigene Datei heraus, mit ihren Formularfeldern,
+     * Kommentaren, Verknüpfungen, Lesezeichen und Ebenen. Metadaten, Anhänge,
+     * Skripte und Strukturbaum der Quelle bleiben zurück, ein Zugriffsschutz
+     * ebenso. Den einfachen Weg für Dateien ohne all das kennt
+     * {@see PDFSplitHelper::extractPageSet()}.
+     *
+     * @param list<int> $pages 1-basierte Seitennummern in Zielreihenfolge
+     * @param list<PdfToolNote>|null $notes Hinweise zum Ergebnis
+     * @param-out list<PdfToolNote> $notes
+     * @return int|null Seitenzahl des Ergebnisses, null bei Fehler
+     */
+    public static function extract(string $inputPath, string $outputPath, array $pages, ?array &$notes = null): ?int {
+        $notes = [];
+        $sequence = $pages === [] || min($pages) < 1 ? null : self::sequenceToString(array_map(static fn (int $page): array => ['page' => $page], $pages));
+        if ($sequence === null) {
+            return null;
+        }
+        $work = TempPath::file('pdf-extract', 'pdf');
+        try {
+            $count = self::runScript('mutool-page-arrange', 'page-arrange.js', [
+                '[INPUT]' => $inputPath,
+                '[OUTPUT]' => $outputPath,
+                '[SEQUENCE]' => $sequence,
+                '[MODE]' => ['extract', $work],
+            ], notes: $notes);
+        } finally {
+            File::delete($work);
+        }
+
+        return $count === null || !File::exists($outputPath) ? null : $count;
     }
 
     /**
