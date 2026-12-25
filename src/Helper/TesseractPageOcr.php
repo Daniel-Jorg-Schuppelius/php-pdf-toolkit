@@ -38,6 +38,9 @@ final class TesseractPageOcr {
      * @return array{pages: array<int, string>, error: ?string} Seitennummer (1-basiert) -> TSV
      */
     public static function tsvPerPage(string $pdfPath, string $language, int $dpi, int $psm): array {
+        if (!TesseractDataHelper::isReadableLanguage($language)) {
+            return ['pages' => [], 'error' => "OCR-Sprache weder unterstützt noch installiert ({$language}) für: {$pdfPath}"];
+        }
         // Sprachcode -> Modell (tesseract_models), idempotent fuer Aufrufer, die schon aufgeloest haben
         $language = TesseractDataHelper::resolveModels($language);
         $settings = TesseractReader::ocrSettings();
@@ -82,7 +85,7 @@ final class TesseractPageOcr {
                 return ['pages' => [], 'error' => "Deskew abgebrochen für: {$pdfPath}"];
             }
             $recognitionArgs = TesseractReader::recognitionArgs($settings['noDict'], $settings['whitelist']);
-            $tessData = TesseractDataHelper::getUsableDataPath($language);
+            $tessData = TesseractDataHelper::dataPathFor($language);
             // Ein Tesseract-Prozess je Seite, mehrere gleichzeitig: die Seiten sind
             // voneinander unabhängig, jeder Prozess läuft einthreadig.
             $commands = [];
@@ -98,7 +101,7 @@ final class TesseractPageOcr {
                 if ($tessCmd === null) {
                     return ['pages' => [], 'error' => "Kein tesseract-Kommando erzeugbar für: {$pdfPath}"];
                 }
-                if (!empty($tessData) && Folder::exists($tessData)) {
+                if ($tessData !== null) {
                     $tessCmd = 'TESSDATA_PREFIX=' . escapeshellarg($tessData) . ' ' . $tessCmd;
                 }
                 $commands[$png] = TesseractReader::OMP_SINGLE_THREAD . ' ' . $tessCmd . ' 2>/dev/null';

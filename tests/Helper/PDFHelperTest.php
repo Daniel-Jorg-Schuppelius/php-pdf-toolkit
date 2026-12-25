@@ -84,6 +84,50 @@ final class PDFHelperTest extends BaseTestCase {
         $this->assertTrue(PDFHelper::hasEmbeddedText(self::SAMPLE_PDF));
     }
 
+    /** Unter demselben Pfad liegt eine andere Datei: die Antwort gilt der Datei, nicht dem Pfad (T2-12). */
+    public function test_has_embedded_text_follows_the_file_not_the_path(): void {
+        $scanned = __DIR__ . '/../../.samples/PDF/test-scanned.pdf';
+        if (!file_exists(self::SAMPLE_PDF) || !file_exists($scanned)) {
+            $this->markTestSkipped('Sample PDFs nicht vorhanden');
+        }
+
+        $path = sys_get_temp_dir() . '/pdftk-eingang-' . bin2hex(random_bytes(6)) . '.pdf';
+        try {
+            copy(self::SAMPLE_PDF, $path);
+            $this->assertTrue(PDFHelper::hasEmbeddedText($path));
+            $this->assertTrue(PDFHelper::hasEmbeddedText($path, 5), 'Weniger verlangte Zeichen folgen aus der ersten Antwort');
+            $this->assertNotNull(PDFHelper::getCachedExtractedText($path));
+
+            copy($scanned, $path);
+            $this->assertNull(PDFHelper::getCachedExtractedText($path));
+            $this->assertFalse(PDFHelper::hasEmbeddedText($path));
+            $this->assertFalse(PDFHelper::hasEmbeddedText($path, 5));
+
+            copy(self::SAMPLE_PDF, $path);
+            $this->assertTrue(PDFHelper::hasEmbeddedText($path));
+        } finally {
+            unlink($path);
+        }
+        $this->assertFalse(PDFHelper::hasEmbeddedText($path), 'Eine gelöschte Datei hat keinen Text');
+    }
+
+    public function test_embedded_text_cache_is_bounded(): void {
+        PDFHelper::clearCache();
+        $paths = [];
+        try {
+            for ($i = 0; $i < 70; $i++) {
+                // Kein PDF: die Prüfung endet am Kopf, ohne Werkzeugaufruf
+                $paths[] = $path = sys_get_temp_dir() . '/pdftk-kein-pdf-' . bin2hex(random_bytes(6));
+                file_put_contents($path, 'x');
+                $this->assertFalse(PDFHelper::hasEmbeddedText($path));
+            }
+            $this->assertCount(64, (array) (new \ReflectionProperty(PDFHelper::class, 'embeddedTextCache'))->getValue());
+        } finally {
+            array_map(unlink(...), $paths);
+            PDFHelper::clearCache();
+        }
+    }
+
     public function test_is_likely_scanned_returns_false_for_text_pdf(): void {
         if (!file_exists(self::SAMPLE_PDF)) {
             $this->markTestSkipped('Sample PDF nicht vorhanden');
