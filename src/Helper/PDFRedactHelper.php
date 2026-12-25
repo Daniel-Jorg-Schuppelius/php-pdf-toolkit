@@ -54,6 +54,12 @@ final class PDFRedactHelper {
     /** Rand über und unter einer ganzen Zeile in Punkten */
     public const LINE_PADDING = 1.5;
 
+    /** Ab diesem Anteil an der Seitenfläche gelten Bilder als Scan mit Texterkennung */
+    private const SCAN_SHARE = 0.2;
+
+    /** Um so viel reicht Schrift für MuPDF über das Rechteck von pdftotext hinaus (Zeilenhöhen, gemessen) */
+    private const GLYPH_REACH = 0.35;
+
     /** Kleinste senkrechte Toleranz in Punkten, innerhalb derer Wörter eine Zeile bilden */
     public const LINE_TOLERANCE = 3.0;
 
@@ -93,11 +99,24 @@ final class PDFRedactHelper {
             return [];
         }
 
+        $layout = self::pageLines($pdfPath, $pages);
+        $hits = [];
+        foreach ($layout as $pageNumber => $page) {
+            $hits[$pageNumber] = $search->hits($page['lines'], $page['flows'], $wholeLine);
+        }
+        $hits = array_filter($hits);
+        $scans = self::scannedPages($pdfPath, array_intersect_key($layout, $hits));
+
         $found = [];
-        foreach (self::pageLines($pdfPath, $pages) as $pageNumber => $page) {
-            $hits = $search->hits($page['lines'], $page['flows'], $wholeLine);
+        foreach ($hits as $pageNumber => $lines) {
+            $page = $layout[$pageNumber];
+            $kept = [];
+            foreach (isset($scans[$pageNumber]) ? [] : $page['lines'] as $index => $line) {
+                array_push($kept, ...array_values(array_diff_key($line, $lines[$index] ?? [])));
+            }
             foreach ($page['lines'] as $index => $line) {
-                foreach (self::lineRects($line, $hits[$index] ?? [], $wholeLine, $page['width']) as $rect) {
+                foreach (self::lineRects($line, $lines[$index] ?? [], $wholeLine, $page['width']) as $rect) {
+                    $rect = self::besideNeighbours($rect, $wholeLine ? self::LINE_PADDING : self::WORD_PADDING, $kept);
                     // Aus der MediaBox (pdftotext) in die sichtbare Seite
                     $found[$pageNumber][] = [
                         'x0' => $rect['x0'] - $page['cropLeft'],
@@ -563,32 +582,62 @@ final class PDFRedactHelper {
      * @param list<int> $pages
      */
     public static function hasImages(string $pdfPath, array $pages): bool {
+        return $pages !== [] && self::imageAreas($pdfPath, $pages) !== [];
+    }
+
+    /**
+     * Seiten, die ein Bild so weit bedeckt, dass ihr Text aus einer
+     * Texterkennung stammen kann. Lassen sich die Bilder nicht auflisten, alle.
+     *
+     * @param array<int, array{width: float, height: float, ...}> $layout Seite -> {@see pageLines()}
+     * @return array<int, true>
+     */
+    private static function scannedPages(string $pdfPath, array $layout): array {
+        $areas = $layout === [] ? [] : self::imageAreas($pdfPath, array_keys($layout));
+        $scans = [];
+        foreach ($layout as $page => $size) {
+            if ($areas === null || ($areas[$page] ?? 0.0) >= self::SCAN_SHARE * $size['width'] * $size['height']) {
+                $scans[$page] = true;
+            }
+        }
+
+        return $scans;
+    }
+
+    /**
+     * Fläche der Bilder je Seite in Quadratpunkten, nur Seiten mit Bildern.
+     *
+     * @param non-empty-list<int> $pages
+     * @return array<int, float>|null null = nicht feststellbar
+     */
+    private static function imageAreas(string $pdfPath, array $pages): ?array {
         $config = Config::getInstance();
-        if ($pages === [] || !$config->isExecutableAvailable('pdfimages-list-range')) {
-            return $pages !== [];
+        if (!$config->isExecutableAvailable('pdfimages-list-range')) {
+            return null;
         }
         $command = $config->buildCommand('pdfimages-list-range', [
             '[FIRST]' => (string) min($pages),
             '[LAST]' => (string) max($pages),
             '[PDF-FILE]' => $pdfPath,
         ]);
-        if ($command === null) {
-            return true;
-        }
         $output = [];
         $returnCode = 0;
-        if (!Shell::executeShellCommand($command . ' 2>&1', $output, $returnCode, timeout: ToolTimeout::PROBE) || $returnCode !== 0) {
-            return true;
+        if ($command === null || !Shell::executeShellCommand($command . ' 2>&1', $output, $returnCode, timeout: ToolTimeout::PROBE) || $returnCode !== 0) {
+            return null;
         }
         $wanted = array_flip($pages);
+        $areas = [];
         foreach ($output as $line) {
-            // "   1     0 image     400   300  rgb ..." - Spalte 1 ist die Seite
-            if (preg_match('/^\s*(\d+)\s+\d+\s+(image|smask|stencil)\b/', $line, $m) === 1 && isset($wanted[(int) $m[1]])) {
-                return true;
+            // "   1     0 image     400   300  rgb   3   8  jpeg   no   11  0   300   300  340K 1.4%": Seite, Art, Pixel, zuletzt Pixel je Zoll
+            if (preg_match('/^\s*(\d+)\s+\d+\s+(image|smask|stencil)\s+(\d+)\s+(\d+)\s(?:.*\s(\d+)\s+(\d+)\s+\S+\s+\S+\s*$)?/', $line, $m) !== 1 || !isset($wanted[(int) $m[1]])) {
+                continue;
             }
+            $perInch = (float) ($m[5] ?? 0) * (float) ($m[6] ?? 0);
+            $area = $perInch > 0.0 ? (float) $m[3] * (float) $m[4] * 72.0 * 72.0 / $perInch : INF;
+            $areas[(int) $m[1]] = ($areas[(int) $m[1]] ?? 0.0) + ($m[2] === 'smask' ? 0.0 : $area);
         }
 
-        return false;
+        return $areas;
     }
 
     /**
@@ -833,6 +882,41 @@ final class PDFRedactHelper {
         }
 
         return $rects;
+    }
+
+    /**
+     * Nimmt vom Rand des Rechtecks zurück, was in die Nachbarzeile reicht:
+     * MuPDF entfernt jeden Buchstaben, den es berührt, und bei einfachem
+     * Zeilenabstand stünde die Nachbarzeile danach ohne ihre Buchstaben da. Der
+     * Treffer selbst bleibt überdeckt, der Text darin fällt als Ganzes.
+     *
+     * @param array{x0: float, y0: float, x1: float, y1: float} $rect
+     * @param list<array{text: string, x0: float, y0: float, x1: float, y1: float}> $kept Wörter, die stehen bleiben; leer auf gescannten Seiten
+     * @return array{x0: float, y0: float, x1: float, y1: float}
+     */
+    private static function besideNeighbours(array $rect, float $padding, array $kept): array {
+        // Bei senkrechtem Text liegen die Nachbarzeilen links und rechts
+        [$from, $to, $start, $end] = $rect['x1'] - $rect['x0'] >= $rect['y1'] - $rect['y0'] ? ['y0', 'y1', 'x0', 'x1'] : ['x0', 'x1', 'y0', 'y1'];
+        $height = $rect[$to] - $rect[$from] - 2 * $padding;
+        $center = ($rect[$from] + $rect[$to]) / 2;
+        $limits = [$rect[$from], $rect[$to]];
+        foreach ($kept as $word) {
+            $distance = ($word[$from] + $word[$to]) / 2 - $center;
+            if ($word[$end] <= $rect[$start] || $word[$start] >= $rect[$end] || abs($distance) < $height / 2) {
+                continue;
+            }
+            $reach = self::GLYPH_REACH * ($word[$to] - $word[$from]);
+            if ($distance > 0) {
+                $limits[1] = min($limits[1], $word[$from] - $reach);
+            } else {
+                $limits[0] = max($limits[0], $word[$to] + $reach);
+            }
+        }
+        // Höchstens ein Zehntel der Zeile bleibt frei
+        $rect[$from] = min($limits[0], $rect[$from] + $padding + $height / 10);
+        $rect[$to] = max($limits[1], $rect[$to] - $padding - $height / 10);
+
+        return $rect;
     }
 
     /** Kleinschreibung, einfache Leerzeichen, ohne Rand */

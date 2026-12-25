@@ -145,7 +145,7 @@ final class PDFRedactLineBreakTest extends BaseTestCase {
             'Seite gedreht um 270' => [$two, 'Max Mustermann', 2, $rest, '/Rotate 270 /CropBox [50 100 550 800]'],
             // Fällt die mittlere Zeile weg, stehen ihre Nachbarn untereinander
             'Reste rücken zusammen' => [
-                self::line(72, 700, 'Kunde Max') . self::line(72, 687, 'Max Mustermann') . self::line(72, 674, 'Mustermann zahlt'), 'Max Mustermann', 3, 'Kunde zahlt',
+                self::line(72, 700, 'Kunde Max') . self::line(72, 688, 'Max Mustermann') . self::line(72, 676, 'Mustermann zahlt'), 'Max Mustermann', 3, 'Kunde zahlt',
             ],
         ];
     }
@@ -171,6 +171,31 @@ final class PDFRedactLineBreakTest extends BaseTestCase {
         $source = $this->pdf(self::line(72, 730, 'Davor') . self::line(72, 700, 'Kunde Max') . self::line(400, 700, '12,00') . self::line(72, 680, 'Mustermann GmbH') . self::line(72, 650, 'Danach'));
 
         $this->assertRedacted('Davor Danach', $source, 'Max Mustermann', 2, true);
+    }
+
+    /**
+     * MuPDF entfernt jeden Buchstaben, den ein Rechteck berührt: Bei einfachem
+     * Zeilenabstand verlor die Nachbarzeile sonst, was unter dem Treffer steht.
+     *
+     * @return array<string, array{0: string, 1: float, 2: string}> Schrift, Zeilenabstand, Textmatrix
+     */
+    public static function tightLines(): array {
+        return [
+            'Helvetica' => ['F1', 11.5, '1 0 0 1'],
+            'Courier' => ['F2', 11.0, '1 0 0 1'],
+            'senkrecht' => ['F1', 11.5, '0 1 -1 0'],
+        ];
+    }
+
+    #[DataProvider('tightLines')]
+    public function test_neighbouring_lines_keep_their_letters(string $font, float $leading, string $matrix): void {
+        $text = static fn (int $row, string $text): string => $matrix === '1 0 0 1'
+            ? self::line(72, 700 - $row * $leading, $text, $matrix, $font)
+            : self::line(100 + $row * $leading, 300, $text, $matrix, $font);
+        $content = $text(0, '1.234,56 gypqj 7.890,12') . $text(1, 'Mustermann') . $text(2, '9.876,54 ABCDE 3.210,98');
+
+        $this->assertRedacted('1.234,56 gypqj 7.890,12 9.876,54 ABCDE 3.210,98', $this->pdf($content), 'Mustermann', 1);
+        $this->assertRedacted('1.234,56 gypqj 7.890,12 9.876,54 ABCDE 3.210,98', $this->pdf($content), 'Mustermann', 1, $matrix === '1 0 0 1');
     }
 
     /** @return array<string, array{0: string, 1: string, 2?: string}> Inhalt, Begriff, Seitenangaben */
