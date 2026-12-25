@@ -397,12 +397,14 @@ final class PDFPageHelper {
      * Legt Bilder je auf eine Seite eines Blatts, ohne sie neu zu kodieren
      * (JPEG bleibt JPEG). Jedes Bild wird in den Bereich innerhalb des Rands
      * eingepasst und zentriert, über seine Größe bei 150 dpi nicht vergrößert.
+     * Ein TIFF mit mehreren Seiten (Fax, Scan) ergibt je Seite ein Blatt; die
+     * Aufnahmerichtung (EXIF) stellt das Bild aufrecht.
      *
      * @param list<string> $imagePaths Bilder in Seitenreihenfolge
      * @param string $sheet a3, a4, a5, letter oder legal
      * @param float $marginMm Rand rundum in Millimetern
      * @param string $orientation auto (Blatt dreht sich nach dem Bild), portrait oder landscape
-     * @return int|null Seitenzahl des Ergebnisses, null bei Fehler
+     * @return int|null Seitenzahl des Ergebnisses (bei mehrseitigen TIFF mehr als Bilder), null bei Fehler
      */
     public static function imagesToPdf(array $imagePaths, string $outputPath, string $sheet = 'a4', float $marginMm = 0.0, string $orientation = 'auto'): ?int {
         $sheet = strtolower($sheet);
@@ -422,21 +424,45 @@ final class PDFPageHelper {
             }
         }
 
-        $pages = self::runScript('mutool-image-page', 'image-page.js', [
-            '[OUTPUT]' => $outputPath,
-            '[SHEET]' => $sheet,
-            '[MARGIN-MM]' => number_format($marginMm, 2, '.', ''),
-            '[ORIENTATION]' => $orientation,
-            // Mehrere Pfade als Liste: ein Argument je Bild
-            '[IMAGES]' => $imagePaths,
-        ], ToolTimeout::forSize(...$imagePaths));
+        $workDir = null;
+        try {
+            foreach ($imagePaths as $index => $path) {
+                // MuPDF erkennt ein TIFF vor 1.24 nur an der Endung
+                if (self::isTiffWithoutExtension($path)) {
+                    $workDir ??= TempPath::directory('tiff-pages');
+                    File::copy($path, "$workDir/$index.tiff");
+                    $imagePaths[$index] = "$workDir/$index.tiff";
+                }
+            }
+            $pages = self::runScript('mutool-image-page', 'image-page.js', [
+                '[OUTPUT]' => $outputPath,
+                '[SHEET]' => $sheet,
+                '[MARGIN-MM]' => number_format($marginMm, 2, '.', ''),
+                '[ORIENTATION]' => $orientation,
+                // Mehrere Pfade als Liste: ein Argument je Bild
+                '[IMAGES]' => $imagePaths,
+            ], ToolTimeout::forSize(...$imagePaths));
+        } finally {
+            if ($workDir !== null) {
+                Folder::delete($workDir, true);
+            }
+        }
         if ($pages === null || !File::exists($outputPath)) {
             return null;
         }
 
-        self::logInfo('Bilder auf PDF-Seiten gelegt', ['images' => count($imagePaths), 'sheet' => $sheet]);
+        self::logInfo('Bilder auf PDF-Seiten gelegt', ['images' => count($imagePaths), 'pages' => $pages, 'sheet' => $sheet]);
 
         return $pages;
+    }
+
+    private static function isTiffWithoutExtension(string $path): bool {
+        if (in_array(strtolower(File::extension($path)), ['tif', 'tiff'], true)) {
+            return false;
+        }
+        $head = File::readPartial($path, 16);
+
+        return $head !== false && File::mimeTypeFromMagicBytes($head) === 'image/tiff';
     }
 
     /**
