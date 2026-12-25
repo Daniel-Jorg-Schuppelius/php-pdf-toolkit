@@ -1,0 +1,34 @@
+<?php
+/*
+ * Created on   : Fri Dec 25 2026
+ * Author       : Daniel Jörg Schuppelius
+ * Author Uri   : https://schuppelius.org
+ * Filename     : PdfToolNote.php
+ * License      : AGPL-3.0-or-later
+ * License Uri  : https://www.gnu.org/licenses/agpl-3.0.html
+ */
+
+declare(strict_types=1);
+
+namespace PDFToolkit\Enums;
+
+/**
+ * Hinweise der PDF-Werkzeuge: Das Ergebnis liegt vor, aber etwas daran ist
+ * anders, als der Aufruf erwarten lässt. Die Helfer liefern sie über einen
+ * optionalen Referenzparameter ($notes); die MuPDF-Skripte melden sie als
+ * Zeile "note <kennung>".
+ */
+enum PdfToolNote: string {
+    /** Entfernte Seiten teilten sich Ressourcen mit verbliebenen, die sich nicht prüfen ließen */
+    case SharedResources = 'shared-resources';
+
+    /** Die Quelle ließ sich erst lesen, nachdem Ghostscript sie neu geschrieben hatte */
+    case SourceRewritten = 'source-rewritten';
+
+    public function description(): string {
+        return match ($this) {
+            self::SharedResources => 'Bilder und Formen entfernter Seiten können noch in der Datei stehen: Sie teilten sich ihre Ressourcen mit verbliebenen Seiten, und deren Inhalt war nicht auswertbar.',
+            self::SourceRewritten => 'Die Datei ließ sich erst nach einem Neuschreiben verarbeiten; Formularfelder, Ebenen oder Anhänge können dabei verloren gegangen sein.',
+        };
+    }
+}

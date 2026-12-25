@@ -16,6 +16,7 @@ use CommonToolkit\Helper\FileSystem\{File, Folder};
 use CommonToolkit\Helper\{Platform, Shell};
 use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Config\Config;
+use PDFToolkit\Enums\PdfToolNote;
 
 /**
  * Seiten einer PDF anordnen, drehen, auf Blätter legen, stempeln und als
@@ -23,8 +24,8 @@ use PDFToolkit\Config\Config;
  *
  * Anordnen, Drehen, Seiten pro Blatt und Stempel laufen über MuPDF-Skripte
  * (data/mupdf/*.js, mutool run): Die Seiten behalten ihren Inhaltsstrom,
- * nichts wird gerendert, Text bleibt Text. Die Skripte laufen mit MuPDF 1.17,
- * 1.21 und 1.25. Bilder und Miniaturen liefert pdftoppm, unter der
+ * nichts wird gerendert, Text bleibt Text. Die Skripte laufen mit MuPDF 1.17
+ * bis 1.27. Bilder und Miniaturen liefert pdftoppm, unter der
  * Pixelgrenze von {@see RasterLimit}.
  */
 final class PDFPageHelper {
@@ -68,16 +69,24 @@ final class PDFPageHelper {
 
     /**
      * Ordnet die Seiten neu: Reihenfolge, Drehung je Seite, Weglassen,
-     * Verdoppeln und leere Seiten in einem Schritt. Nicht genannte Seiten
-     * fallen weg.
+     * Verdoppeln und leere Seiten in einem Schritt.
+     *
+     * Nicht genannte Seiten fallen ganz weg: mit Inhalt, Anmerkungen,
+     * Feldwerten, Lesezeichen und Strukturbaum. Das Skript sieht an der
+     * geschriebenen Datei nach und scheitert, wenn etwas davon übrig ist. Die
+     * verbliebenen Seiten behalten ihre Objekte, Lesezeichen und Verknüpfungen
+     * auf sie gelten weiter.
      *
      * @param string $inputPath Pfad zur Quell-PDF
      * @param string $outputPath Pfad zur Ziel-PDF
      * @param list<array{page: int, rotate?: int}> $sequence Zielseiten in ihrer Reihenfolge:
      *        Quellseite (1-basiert; 0 = leere Seite wie die davor) und Drehung in Grad, die zur bestehenden hinzukommt
+     * @param list<PdfToolNote>|null $notes Hinweise zum Ergebnis
+     * @param-out list<PdfToolNote> $notes
      * @return int|null Seitenzahl des Ergebnisses, null bei Fehler
      */
-    public static function arrange(string $inputPath, string $outputPath, array $sequence): ?int {
+    public static function arrange(string $inputPath, string $outputPath, array $sequence, ?array &$notes = null): ?int {
+        $notes = [];
         $text = self::sequenceToString($sequence);
         if ($text === null) {
             return null;
@@ -87,7 +96,7 @@ final class PDFPageHelper {
             '[INPUT]' => $inputPath,
             '[OUTPUT]' => $outputPath,
             '[SEQUENCE]' => $text,
-        ]);
+        ], notes: $notes);
         if ($pages === null || !File::exists($outputPath)) {
             return null;
         }
@@ -577,13 +586,62 @@ final class PDFPageHelper {
 
     /**
      * Ruft ein MuPDF-Skript aus data/mupdf auf; die letzte Ausgabezeile ist
-     * eine Zahl (Seiten oder Blätter des Ergebnisses). Für die Helfer dieses
-     * Pakets, nicht für Aufrufer von außen.
+     * eine Zahl (Seiten oder Blätter des Ergebnisses). Scheitert das Skript,
+     * bleibt keine halbe Ausgabe liegen. Für die Helfer dieses Pakets, nicht
+     * für Aufrufer von außen.
      *
      * @param array<string, string|list<string>> $replacements
      * @param float|null $timeout Zeitgrenze in Sekunden; null = nach Größe von [INPUT] ({@see ToolTimeout::forSize()})
+     * @param list<PdfToolNote>|null $notes Hinweise des Skripts (Zeilen "note <kennung>")
+     * @param-out list<PdfToolNote> $notes
      */
-    public static function runScript(string $executable, string $script, array $replacements, ?float $timeout = null): ?int {
+    public static function runScript(string $executable, string $script, array $replacements, ?float $timeout = null, ?array &$notes = null): ?int {
+        $output = $replacements['[OUTPUT]'] ?? '';
+        $before = is_string($output) ? self::fileStamp($output) : null;
+        $result = self::executeScript($executable, $script, $replacements, $timeout, $notes);
+        // Ein Skript, das seine eigene Ausgabe verwirft, hat sie schon geschrieben
+        if ($result === null && is_string($output) && self::fileStamp($output) !== $before) {
+            File::delete($output);
+        }
+
+        return $result;
+    }
+
+    /** Zeit und Größe einer Datei; null, wenn es sie nicht gibt */
+    private static function fileStamp(string $path): ?string {
+        if ($path === '' || !File::exists($path)) {
+            return null;
+        }
+        clearstatcache(true, $path);
+
+        return filemtime($path) . ':' . filesize($path);
+    }
+
+    /**
+     * Hinweise aus der Ausgabe eines Skripts; unbekannte Kennungen fallen weg.
+     *
+     * @param array<int, string> $output
+     * @return list<PdfToolNote>
+     */
+    private static function notesFrom(array $output): array {
+        $notes = [];
+        foreach ($output as $line) {
+            $note = str_starts_with($line, 'note ') ? PdfToolNote::tryFrom(trim(substr($line, 5))) : null;
+            if ($note !== null && !in_array($note, $notes, true)) {
+                $notes[] = $note;
+            }
+        }
+
+        return $notes;
+    }
+
+    /**
+     * @param array<string, string|list<string>> $replacements
+     * @param list<PdfToolNote>|null $notes
+     * @param-out list<PdfToolNote> $notes
+     */
+    private static function executeScript(string $executable, string $script, array $replacements, ?float $timeout, ?array &$notes): ?int {
+        $notes = [];
         $config = Config::getInstance();
         if (!$config->isExecutableAvailable($executable)) {
             self::logError('mutool ist nicht konfiguriert oder nicht verfügbar', ['executable' => $executable]);
@@ -609,7 +667,7 @@ final class PDFPageHelper {
                 'output' => implode("\n", $output),
             ]);
 
-            return self::retryAfterRewrite($executable, $script, $replacements, $timeout);
+            return self::retryAfterRewrite($executable, $script, $replacements, $timeout, $notes);
         }
 
         $result = (int) trim((string) end($output));
@@ -617,6 +675,7 @@ final class PDFPageHelper {
             self::logError('MuPDF-Skript ohne Ergebnis', ['script' => $script, 'output' => implode("\n", $output)]);
             return null;
         }
+        $notes = self::notesFrom($output);
 
         return $result;
     }
@@ -649,8 +708,9 @@ final class PDFPageHelper {
      * ein zweites Scheitern bleibt ein Scheitern.
      *
      * @param array<string, string|list<string>> $replacements
+     * @param list<PdfToolNote> $notes
      */
-    private static function retryAfterRewrite(string $executable, string $script, array $replacements, ?float $timeout): ?int {
+    private static function retryAfterRewrite(string $executable, string $script, array $replacements, ?float $timeout, array &$notes): ?int {
         $input = self::inputOf($replacements);
         $config = Config::getInstance();
         if ($input === '' || !File::exists($input) || in_array($script, self::NO_REWRITE_SCRIPTS, true) || !$config->isExecutableAvailable('gs-rewrite')) {
@@ -680,6 +740,7 @@ final class PDFPageHelper {
             if ($result < 1) {
                 return null;
             }
+            $notes = [...self::notesFrom($output), PdfToolNote::SourceRewritten];
             self::logWarning('MuPDF-Skript erst nach Neuschreiben mit Ghostscript moeglich (mutool las die Datei nicht)', ['script' => $script, 'input' => $input]);
 
             return $result;

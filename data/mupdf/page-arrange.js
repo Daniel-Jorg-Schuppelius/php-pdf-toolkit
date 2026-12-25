@@ -2,31 +2,53 @@
 // und Verdoppeln in einem Schritt.
 //
 // Aufruf (mutool run):
-//   page-arrange.js <lib.js> <eingabe> <ausgabe> <folge>
+//   page-arrange.js <lib.js> <eingabe> <ausgabe> <folge> [extract]
 //
 // <folge> nennt die Zielseiten in ihrer Reihenfolge als Quellseiten (1-basiert),
 // je mit optionaler Drehung in Grad, die zur bestehenden Drehung der Seite
 // hinzukommt: "3:90,1,1,2:180" ergibt vier Seiten: Seite 3 um 90 Grad gedreht,
-// Seite 1 zweimal, Seite 2 um 180 Grad gedreht. Nicht genannte Seiten fallen
-// weg. Anmerkungen (Formularfelder, Kommentare) bleiben an ihrer Seite; eine
-// verdoppelte Seite teilt sie sich mit ihrer Kopie. Eine 0 fuegt eine leere
-// Seite ein, so gross und so gedreht wie die Seite davor (am Anfang: Seite 1).
+// Seite 1 zweimal, Seite 2 um 180 Grad gedreht. Anmerkungen (Formularfelder,
+// Kommentare) bleiben an ihrer Seite; eine verdoppelte Seite teilt sie sich mit
+// ihrer Kopie. Eine 0 fuegt eine leere Seite ein, so gross und so gedreht wie
+// die Seite davor (am Anfang: Seite 1).
+//
+// Die Seitenobjekte bleiben dieselben, nur der Seitenbaum entsteht neu:
+// Lesezeichen und Verknuepfungen gelten weiter. Nicht genannte Seiten fallen
+// ganz weg, mit allem, was zu ihnen gehoert (tree-lib.js, cutPages); an der
+// gespeicherten Datei wird nachgesehen, dass nichts davon uebrig ist.
+//
+// extract: Die Seiten sind ein Teil der Datei. Vom Dokument selbst bleiben nur
+// das Formular (Felder dieser Seiten) und die Ebenen, nicht aber Metadaten,
+// Lesezeichen, Anhaenge, Strukturbaum und Skripte.
 //
 // Nichts wird gerendert: Jede Zielseite nutzt den Inhaltsstrom der Quellseite.
+// Ausgabe: Zeilen "note <kennung>" fuer Hinweise, zuletzt die Seitenzahl.
+// shared-resources: Es liess sich nicht pruefen, ob gemeinsame Ressourcen noch
+// gebraucht werden; Bilder entfernter Seiten koennen in der Datei stehen.
 
 var SCRIPT = "page-arrange";
 load(scriptArgs[0]);
+load(scriptArgs[0].replace(/lib\.js$/, "scrub-lib.js"));
+load(scriptArgs[0].replace(/lib\.js$/, "tree-lib.js"));
 
 if (args.length < 3) fail("zu wenige Argumente");
 
 var input = args[0];
 var output = args[1];
 var sequence = String(args[2]).split(",");
+var extract = args.length > 3 && args[3] === "extract";
 
 var doc = openPdf(input);
-var count = doc.countPages();
+var trailer = doc.getTrailer();
+var root = trailer.get("Root");
+if (isMissing(root)) fail("PDF ohne Root");
+var sources = treePages(doc, root);
+var count = sources.length;
 
-var pages = [];
+// Erst lesen, dann umbauen: Kopien und leere Seiten entstehen aus dem
+// unveraenderten Bestand
+var pages = [];       // { page: Seite, angle: Drehung }
+var used = {};
 var reference = 1;
 var referenceAngle = null;
 for (var i = 0; i < sequence.length; i++) {
@@ -40,31 +62,59 @@ for (var i = 0; i < sequence.length; i++) {
 
     if (number === 0) {
         // Leere Seite wie die Seite davor: gleicher Rahmen, gleiche Drehung
-        var model = doc.findPage(reference - 1);
+        var model = sources[reference - 1];
         var blank = doc.newDictionary();
-        blank.put("Type", doc.newName("Page"));
         blank.put("MediaBox", visibleBox(model));
-        var modelAngle = normalizeAngle((referenceAngle === null ? rotation(model) : referenceAngle) + delta);
-        if (modelAngle !== 0) blank.put("Rotate", modelAngle);
         blank.put("Resources", doc.newDictionary());
-        pages.push(blank);
+        pages.push({ page: doc.addObject(blank), angle: normalizeAngle((referenceAngle === null ? rotation(model) : referenceAngle) + delta) });
         continue;
     }
 
-    var source = doc.findPage(number - 1);
-    var copy = copyPage(doc, source, true);
+    var source = sources[number - 1];
+    var key = objectKey(source);
     var angle = normalizeAngle(rotation(source) + delta);
-    if (angle === 0) copy.delete("Rotate");
-    else copy.put("Rotate", angle);
-    pages.push(copy);
+    // Dasselbe Seitenobjekt steht nur einmal im Baum, jede weitere Seite ist eine Kopie
+    if (key === 0 || used[key]) pages.push({ page: doc.addObject(copyPage(doc, source, true)), angle: angle });
+    else pages.push({ page: source, angle: angle });
+    if (key > 0) used[key] = true;
     reference = number;
     referenceAngle = angle;
 }
 
 if (pages.length === 0) fail("die Folge ist leer");
 
-for (var p = 0; p < pages.length; p++) doc.insertPage(-1, doc.addObject(pages[p]));
-for (var d = 0; d < count; d++) doc.deletePage(0);
+var gonePages = [];
+var listed = {};
+for (var s = 0; s < count; s++) {
+    var num = objectKey(sources[s]);
+    if (num > 0 && (used[num] || listed[num])) continue;
+    listed[num] = true;
+    // Direkt im Baum stehende Seiten haben keine Nummer: genannt gelten sie als kopiert
+    if (num === 0) continue;
+    gonePages.push(sources[s]);
+}
 
+var owners = {};
+for (var o = 0; o < count; o++) owners[objectKey(sources[o])] = resourceOwner(sources[o]);
+var list = [];
+for (var p = 0; p < pages.length; p++) {
+    var page = pages[p].page;
+    ownInherited(page);
+    if (pages[p].angle === 0) page.delete("Rotate");
+    else page.put("Rotate", pages[p].angle);
+    list.push(page);
+}
+for (var g = 0; g < gonePages.length; g++) ownInherited(gonePages[g]);
+setPageTree(doc, root, list);
+
+var removed = null;
+if (gonePages.length > 0 || extract) removed = cutPages(doc, root, trailer, list, gonePages, owners, extract);
+
+// garbage ohne compact: die Objektnummern gelten in der Ausgabe weiter
 doc.save(output, "garbage,compress");
+if (removed !== null) {
+    var left = strayObjects(output, removed.gone);
+    if (left.length > 0) fail("entfernte Seiten stehen noch in der Datei (" + left.length + " Objekte)");
+    if (removed.unsure) print("note shared-resources");
+}
 print(pages.length);
