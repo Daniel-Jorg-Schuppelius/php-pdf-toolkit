@@ -16,6 +16,7 @@ use CommonToolkit\Helper\FileSystem\{File, Folder};
 use CommonToolkit\Helper\Platform;
 use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Config\Config;
+use PDFToolkit\Enums\PdfToolNote;
 
 /**
  * PDF verkleinern, bereinigen und nach PDF/A wandeln.
@@ -57,10 +58,13 @@ final class PDFOptimizeHelper {
      * @param bool|null $failed Referenz: true, wenn die Eingabe ungültig war oder ein Werkzeug
      *        fehlschlug bzw. abgebrochen wurde (Zeitgrenze) - im Unterschied zu "nichts gespart"
      * @param-out bool $failed
+     * @param list<PdfToolNote>|null $notes {@see PdfToolNote::DamagedSource}, wenn die Quelle beschädigt ist
+     * @param-out list<PdfToolNote> $notes
      * @return int|null Größe des Ergebnisses in Bytes; null, wenn nichts gespart wurde oder ein Fehler auftrat
      */
-    public static function compress(string $inputPath, string $outputPath, string $level = self::LEVEL_STRONG, ?int $dpi = null, ?int $quality = null, ?bool &$failed = null): ?int {
+    public static function compress(string $inputPath, string $outputPath, string $level = self::LEVEL_STRONG, ?int $dpi = null, ?int $quality = null, ?bool &$failed = null, ?array &$notes = null): ?int {
         $failed = true;
+        $notes = [];
         if (!in_array($level, self::LEVELS, true)) {
             self::logError('Unbekannte Stufe', ['level' => $level]);
             return null;
@@ -71,14 +75,17 @@ final class PDFOptimizeHelper {
         }
 
         if ($level === self::LEVEL_CUSTOM) {
-            if (!self::runCustom($inputPath, $outputPath, $dpi, $quality)) {
+            if (!self::runCustom($inputPath, $outputPath, $dpi, $quality, $notes)) {
                 return null;
             }
         } else {
             $executable = $level === self::LEVEL_STRONG ? 'gs-compress' : 'ocrmypdf-optimize';
-            if (!self::run($executable, $inputPath, $outputPath)) {
+            if (!self::run($executable, $inputPath, $outputPath, $notes)) {
                 return null;
             }
+        }
+        if (self::losesPages($inputPath, $outputPath)) {
+            return null;
         }
 
         $failed = false;
@@ -97,18 +104,25 @@ final class PDFOptimizeHelper {
 
     /**
      * Wandelt nach PDF/A-2b (OCRmyPDF, vorhandener Text bleibt, keine OCR).
+     *
+     * @param list<PdfToolNote>|null $notes {@see PdfToolNote::DamagedSource}, wenn die Quelle beschädigt ist
+     * @param-out list<PdfToolNote> $notes
      */
-    public static function toPdfA(string $inputPath, string $outputPath): bool {
+    public static function toPdfA(string $inputPath, string $outputPath, ?array &$notes = null): bool {
+        $notes = [];
         if (!PDFHelper::isValidPdf($inputPath)) {
             self::logError('Ungültige PDF-Datei', ['path' => $inputPath]);
             return false;
         }
-        if (!self::run('ocrmypdf-pdfa', $inputPath, $outputPath)) {
+        if (!self::run('ocrmypdf-pdfa', $inputPath, $outputPath, $notes)) {
             return false;
         }
         if (!PDFHelper::isValidPdf($outputPath)) {
             self::logError('PDF/A-Ergebnis ist nicht lesbar', ['path' => $outputPath]);
             File::delete($outputPath);
+            return false;
+        }
+        if (self::losesPages($inputPath, $outputPath)) {
             return false;
         }
 
@@ -120,22 +134,82 @@ final class PDFOptimizeHelper {
     /**
      * Schreibt die PDF über MuPDF neu: unbenutzte Objekte weg, Querverweise
      * neu aufgebaut, keine Objektströme (reparieren).
+     *
+     * Fehlt Seiteninhalt, versucht es Ghostscript aus derselben Quelle, und
+     * die Fassung mit mehr Inhalt gilt.
+     *
+     * @param list<PdfToolNote>|null $notes {@see PdfToolNote::DamagedSource}, wenn Inhalte fehlen können;
+     *        {@see PdfToolNote::SourceRewritten}, wenn das Ergebnis von Ghostscript stammt
+     * @param-out list<PdfToolNote> $notes
      */
-    public static function clean(string $inputPath, string $outputPath): bool {
+    public static function clean(string $inputPath, string $outputPath, ?array &$notes = null): bool {
+        $notes = [];
         if (!PDFHelper::isValidPdf($inputPath)) {
             self::logError('Ungültige PDF-Datei', ['path' => $inputPath]);
             return false;
         }
-        if (!self::run('mutool-clean-repair', $inputPath, $outputPath)) {
+        if (!self::isCleanAvailable()) {
+            self::logError('Werkzeug ist nicht konfiguriert oder nicht verfügbar', ['executable' => 'mutool-clean-repair']);
             return false;
         }
-        if (!PDFHelper::isValidPdf($outputPath)) {
-            self::logError('Bereinigte PDF ist nicht lesbar', ['path' => $outputPath]);
-            File::delete($outputPath);
-            return false;
+        $written = self::run('mutool-clean-repair', $inputPath, $outputPath, $notes) && PDFHelper::isValidPdf($outputPath);
+        if (!$written || $notes !== []) {
+            $rescued = self::rescue($inputPath, $outputPath, $written);
+            if (!$written && !$rescued) {
+                self::logError('Bereinigte PDF ist nicht lesbar', ['path' => $outputPath]);
+                self::dropPartialOutput($inputPath, $outputPath);
+                return false;
+            }
+            $notes = $rescued ? [PdfToolNote::DamagedSource, PdfToolNote::SourceRewritten] : [PdfToolNote::DamagedSource];
         }
 
-        self::logInfo('PDF repariert', ['input' => $inputPath]);
+        self::logInfo('PDF repariert', ['input' => $inputPath, 'notes' => array_column($notes, 'value')]);
+
+        return true;
+    }
+
+    /**
+     * Schreibt die Quelle mit Ghostscript neu und ersetzt $outputPath, wenn
+     * dabei mehr Inhalt herauskommt oder es noch gar kein Ergebnis gibt.
+     */
+    private static function rescue(string $inputPath, string $outputPath, bool $written): bool {
+        if (!Config::getInstance()->isExecutableAvailable('gs-rewrite')) {
+            return false;
+        }
+        $rescue = TempPath::file('pdf_rescue', 'pdf');
+        try {
+            $output = [];
+            $returnCode = 0;
+            $ok = ConfinedTool::execute('gs-rewrite', ['[INPUT]' => $inputPath, '[OUTPUT]' => $rescue], $output, $returnCode, ToolTimeout::forSize($inputPath), mergeStderr: true);
+            $other = $ok === true && $returnCode === 0 && PDFHelper::isValidPdf($rescue) ? PDFDamageHelper::inspect($rescue) : null;
+            $found = $written ? PDFDamageHelper::inspect($outputPath) : null;
+            if ($other === null || $other['marks'] <= ($found['marks'] ?? 0) || $other['pages'] < ($found['pages'] ?? 1)) {
+                return false;
+            }
+            File::copy($rescue, $outputPath);
+
+            return true;
+        } finally {
+            File::delete($rescue);
+        }
+    }
+
+    /**
+     * Hat das Ergebnis weniger Seiten als die Quelle, gilt es nicht: Es
+     * ersetzt oft das Original.
+     */
+    private static function losesPages(string $inputPath, string $outputPath): bool {
+        $before = PDFHelper::getPageCount($inputPath);
+        if ($before === 0 && PDFDamageHelper::isAvailable()) {
+            // pdfinfo liest eine abgeschnittene Datei nicht
+            $before = PDFDamageHelper::inspect($inputPath)['pages'] ?? 0;
+        }
+        $after = $before > 0 ? PDFHelper::getPageCount($outputPath) : 0;
+        if ($after >= $before) {
+            return false;
+        }
+        self::logError('Das Ergebnis hat weniger Seiten als die Quelle, die Quelle ist beschädigt', ['before' => $before, 'after' => $after]);
+        self::dropPartialOutput($inputPath, $outputPath);
 
         return true;
     }
@@ -161,8 +235,10 @@ final class PDFOptimizeHelper {
      * Ghostscript mit Auflösung und JPEG-Qualität. Die Qualität geht als
      * QFactor über eine PostScript-Datei (setdistillerparams) hinein - die
      * spitzen Klammern der Parameter dürfen nicht auf die Befehlszeile.
+     *
+     * @param list<PdfToolNote> $notes
      */
-    private static function runCustom(string $inputPath, string $outputPath, ?int $dpi, ?int $quality): bool {
+    private static function runCustom(string $inputPath, string $outputPath, ?int $dpi, ?int $quality, array &$notes): bool {
         if ($dpi === null || $dpi < 36 || $dpi > 600 || $quality === null || $quality < 1 || $quality > 100) {
             self::logError('Auflösung (36-600 dpi) und Qualität (1-100) sind nötig', ['dpi' => $dpi, 'quality' => $quality]);
             return false;
@@ -203,6 +279,7 @@ final class PDFOptimizeHelper {
                 self::dropPartialOutput($inputPath, $outputPath);
                 return false;
             }
+            self::noteDamage($inputPath, $output, $notes);
 
             return true;
         } finally {
@@ -217,7 +294,10 @@ final class PDFOptimizeHelper {
         return Config::getInstance()->isExecutableAvailable('ocrmypdf-pdfa');
     }
 
-    private static function run(string $executable, string $inputPath, string $outputPath): bool {
+    /**
+     * @param list<PdfToolNote> $notes
+     */
+    private static function run(string $executable, string $inputPath, string $outputPath, array &$notes): bool {
         $config = Config::getInstance();
         if (!$config->isExecutableAvailable($executable)) {
             self::logError('Werkzeug ist nicht konfiguriert oder nicht verfügbar', ['executable' => $executable]);
@@ -251,8 +331,22 @@ final class PDFOptimizeHelper {
             self::dropPartialOutput($inputPath, $outputPath);
             return false;
         }
+        self::noteDamage($inputPath, $output, $notes);
 
         return true;
+    }
+
+    /**
+     * Nicht jedes Werkzeug sagt, dass es kaputte Stellen überlesen hat
+     * (OCRmyPDF und `mutool clean` nie): Dann wird die Quelle nachgelesen.
+     *
+     * @param array<string> $output Ausgabe des Werkzeugs
+     * @param list<PdfToolNote> $notes
+     */
+    private static function noteDamage(string $inputPath, array $output, array &$notes): void {
+        if (PDFDamageHelper::reported($output) || (PDFDamageHelper::isAvailable() && (PDFDamageHelper::inspect($inputPath)['damaged'] ?? false))) {
+            $notes[] = PdfToolNote::DamagedSource;
+        }
     }
 
     /**

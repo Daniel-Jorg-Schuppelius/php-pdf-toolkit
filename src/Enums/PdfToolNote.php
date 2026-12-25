@@ -25,6 +25,9 @@ enum PdfToolNote: string {
     /** Abgeschnittener Inhalt steht unsichtbar noch in der Datei */
     case CutContentRemains = 'cut-content-remains';
 
+    /** Die Quelle ist schadhaft: Seiteninhalt fehlte schon oder ging beim Lesen verloren */
+    case DamagedSource = 'damaged-source';
+
     /** Die Quelle ließ sich erst lesen, nachdem Ghostscript sie neu geschrieben hatte */
     case SourceRewritten = 'source-rewritten';
 
@@ -32,6 +35,7 @@ enum PdfToolNote: string {
         return match ($this) {
             self::SharedResources => 'Bilder und Formen entfernter Seiten können noch in der Datei stehen: Sie teilten sich ihre Ressourcen mit verbliebenen Seiten, und deren Inhalt war nicht auswertbar.',
             self::CutContentRemains => 'Abgeschnittener Inhalt ist nur ausgeblendet und kann noch in der Datei stehen. Wer die Datei bearbeitet, kann ihn wieder sichtbar machen.',
+            self::DamagedSource => 'Die Datei ist beschädigt (zum Beispiel nicht vollständig heruntergeladen): Auf einzelnen Seiten können Inhalte fehlen. Bitte mit dem Original vergleichen.',
             self::SourceRewritten => 'Die Datei ließ sich erst nach einem Neuschreiben verarbeiten; Formularfelder, Ebenen oder Anhänge können dabei verloren gegangen sein.',
         };
     }

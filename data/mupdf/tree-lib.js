@@ -14,6 +14,16 @@
 // Seitenobjekte in Reihenfolge. Eigener Ablauf statt findPage(): Der sucht in
 // alten Versionen fuer jede Seite von vorn.
 function treePages(doc, root) {
+    var pages = pageNodes(root);
+    var count = doc.countPages();
+    if (pages.length === count) return pages;
+    pages = [];
+    for (var p = 0; p < count; p++) pages.push(doc.findPage(p));
+    return pages;
+}
+
+// Blaetter des Seitenbaums in ihrer Reihenfolge, ohne Abgleich mit /Count
+function pageNodes(root) {
     var pages = [];
     var seen = {};
     var stack = [root.get("Pages")];
@@ -32,10 +42,6 @@ function treePages(doc, root) {
         }
         for (var i = kids.length - 1; i >= 0; i--) stack.push(kids.get(i));
     }
-    var count = doc.countPages();
-    if (pages.length === count) return pages;
-    pages = [];
-    for (var p = 0; p < count; p++) pages.push(doc.findPage(p));
     return pages;
 }
 

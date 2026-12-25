@@ -498,6 +498,18 @@
                 "[LAYOUT]"
             ]
         },
+        "mutool-pdf-check": {
+            "path": "mutool",
+            "required": false,
+            "description": "MuPDF: jede Seite einmal lesen und fehlenden Inhalt melden (data/mupdf/pdf-check.js)",
+            "package": "mupdf-tools",
+            "arguments": [
+                "run",
+                "[SCRIPT]",
+                "[LIB]",
+                "[INPUT]"
+            ]
+        },
         "mutool-page-cut": {
             "path": "mutool",
             "required": false,

@@ -159,6 +159,7 @@ jobs:
             tests/Helper/PDFSecurityHelperTest.php \
             tests/Helper/PDFMetadataHelperTest.php \
             tests/Helper/PDFOptimizeHelperTest.php \
+            tests/Helper/PDFDamageTest.php \
             tests/Helper/PDFOutlineHelperTest.php \
             tests/Helper/PDFAttachmentHelperTest.php \
             tests/Helper/PDFSanitizeHelperTest.php \

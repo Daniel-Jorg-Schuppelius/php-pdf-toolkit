@@ -618,13 +618,16 @@ final class PDFPageHelper {
      *
      * @param array<string, string|list<string>> $replacements
      * @param float|null $timeout Zeitgrenze in Sekunden; null = nach Größe von [INPUT] ({@see ToolTimeout::forSize()})
-     * @param list<PdfToolNote>|null $notes Hinweise des Skripts (Zeilen "note <kennung>")
+     * @param list<PdfToolNote>|null $notes Hinweise des Skripts (Zeilen "note <kennung>") und
+     *        {@see PdfToolNote::DamagedSource}, wenn MuPDF verlorenen Inhalt meldet
      * @param-out list<PdfToolNote> $notes
+     * @param array<string>|null $lines Ausgabezeilen eines gelungenen Laufs
+     * @param-out array<string> $lines
      */
-    public static function runScript(string $executable, string $script, array $replacements, ?float $timeout = null, ?array &$notes = null): ?int {
+    public static function runScript(string $executable, string $script, array $replacements, ?float $timeout = null, ?array &$notes = null, ?array &$lines = null): ?int {
         $output = $replacements['[OUTPUT]'] ?? '';
         $before = is_string($output) ? self::fileStamp($output) : null;
-        $result = self::executeScript($executable, $script, $replacements, $timeout, $notes);
+        $result = self::executeScript($executable, $script, $replacements, $timeout, $notes, $lines);
         // Ein Skript, das seine eigene Ausgabe verwirft, hat sie schon geschrieben
         if ($result === null && is_string($output) && self::fileStamp($output) !== $before) {
             File::delete($output);
@@ -658,6 +661,9 @@ final class PDFPageHelper {
                 $notes[] = $note;
             }
         }
+        if (!in_array(PdfToolNote::DamagedSource, $notes, true) && PDFDamageHelper::reported($output)) {
+            $notes[] = PdfToolNote::DamagedSource;
+        }
 
         return $notes;
     }
@@ -666,9 +672,12 @@ final class PDFPageHelper {
      * @param array<string, string|list<string>> $replacements
      * @param list<PdfToolNote>|null $notes
      * @param-out list<PdfToolNote> $notes
+     * @param array<string>|null $lines
+     * @param-out array<string> $lines
      */
-    private static function executeScript(string $executable, string $script, array $replacements, ?float $timeout, ?array &$notes): ?int {
+    private static function executeScript(string $executable, string $script, array $replacements, ?float $timeout, ?array &$notes, ?array &$lines): ?int {
         $notes = [];
+        $lines = [];
         $config = Config::getInstance();
         if (!$config->isExecutableAvailable($executable)) {
             self::logError('mutool ist nicht konfiguriert oder nicht verfügbar', ['executable' => $executable]);
@@ -703,6 +712,7 @@ final class PDFPageHelper {
             return null;
         }
         $notes = self::notesFrom($output);
+        $lines = $output;
 
         return $result;
     }
@@ -713,7 +723,7 @@ final class PDFPageHelper {
      * auf der Kopie verloere die vorhandenen Anhaenge, statt einen
      * hinzuzufuegen.
      */
-    private const NO_REWRITE_SCRIPTS = ['pdf-attach.js'];
+    private const NO_REWRITE_SCRIPTS = ['pdf-attach.js', 'pdf-check.js'];
 
     /**
      * Die Eingabedatei eines Skriptaufrufs ([INPUT]); leer, wenn keine genannt ist.
