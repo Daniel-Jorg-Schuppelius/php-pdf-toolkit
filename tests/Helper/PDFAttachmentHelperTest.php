@@ -60,10 +60,9 @@ final class PDFAttachmentHelperTest extends BaseTestCase {
 
         $extracted = PDFAttachmentHelper::extractAll($withFiles, $this->workDir . '/aus');
         $this->assertCount(2, $extracted);
-        $byName = [];
-        foreach ($extracted as $path) {
-            $byName[basename($path)] = $path;
-        }
+        // Der eingebettete Name steht in list(), nie im Dateisystem
+        $this->assertSame(['attachment-001.bin', 'attachment-002.bin'], array_map(basename(...), $extracted));
+        $byName = array_combine(PDFAttachmentHelper::list($withFiles), $extracted);
         $this->assertSame(file_get_contents($text), file_get_contents($byName['Notiz 2026.txt']));
         $this->assertSame(file_get_contents($binary), file_get_contents($byName['daten.bin']));
 
@@ -73,7 +72,8 @@ final class PDFAttachmentHelperTest extends BaseTestCase {
         $this->assertSame(2, PDFAttachmentHelper::attach($withFiles, $replaced, [['path' => $text, 'name' => 'Notiz 2026.txt']]));
         $again = PDFAttachmentHelper::extractAll($replaced, $this->workDir . '/aus2');
         $this->assertCount(2, $again);
-        $this->assertSame("Neu\n", file_get_contents($this->workDir . '/aus2/Notiz 2026.txt'));
+        $byName = array_combine(PDFAttachmentHelper::list($replaced), $again);
+        $this->assertSame("Neu\n", file_get_contents($byName['Notiz 2026.txt']));
     }
 
     /**

@@ -235,12 +235,12 @@ final class ZugferdWriterTest extends BaseTestCase {
             ]);
             $this->assertTrue($ok);
 
-            $this->assertSame(['factur-x.xml', 'nachweis-1.csv'], PDFAttachmentHelper::list($outputPath));
+            $names = PDFAttachmentHelper::list($outputPath);
+            $this->assertSame(['factur-x.xml', 'nachweis-1.csv'], $names);
 
-            $files = PDFAttachmentHelper::extractAll($outputPath, $extractDir);
-            $csv = array_values(array_filter($files, static fn (string $f): bool => str_ends_with($f, 'nachweis-1.csv')));
-            $this->assertCount(1, $csv);
-            $this->assertSame("datum;minuten\n2026-10-02;90\n", file_get_contents($csv[0]));
+            // extractAll() schreibt in der Reihenfolge von list(), nie unter dem eingebetteten Namen
+            $files = array_combine($names, PDFAttachmentHelper::extractAll($outputPath, $extractDir));
+            $this->assertSame("datum;minuten\n2026-10-02;90\n", file_get_contents($files['nachweis-1.csv']));
         } finally {
             @unlink($outputPath);
             foreach (glob($extractDir . '/*') ?: [] as $file) {
