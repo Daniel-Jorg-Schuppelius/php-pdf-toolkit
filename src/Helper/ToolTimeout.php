@@ -46,7 +46,7 @@ final class ToolTimeout {
     /** Zuschlag je Seite fuer das Rendern (pdftoppm, pdfimages, mutool draw). */
     public const RENDER_PER_PAGE = 10.0;
 
-    /** Zuschlag je Seite fuer OCR ganzer Dokumente (OCRmyPDF, auch dessen Optimierer und PDF/A: --skip-text erkennt Scanseiten). */
+    /** Zuschlag je Seite fuer OCR ganzer Dokumente (OCRmyPDF; auch dessen Optimierer und PDF/A, die ohne Erkennung jede Scanseite aufbereiten). */
     public const OCR_PER_PAGE = 60.0;
 
     /** veraPDF (Java, volle Regelpruefung) fuer die PDF/A-Pruefung. */

@@ -12,7 +12,7 @@ declare(strict_types=1);
 
 namespace Tests\Helper;
 
-use PDFToolkit\Helper\PDFOptimizeHelper;
+use PDFToolkit\Helper\{PDFOptimizeHelper, PDFPageHelper};
 use Tests\Contracts\BaseTestCase;
 
 /**
@@ -139,6 +139,42 @@ final class PDFOptimizeHelperTest extends BaseTestCase {
         $this->assertNull(PDFOptimizeHelper::compress('/nonexistent.pdf', $this->workDir . '/x.pdf'));
         $source = PdfProbe::labelled($this, $this->workDir, 1);
         $this->assertNull(PDFOptimizeHelper::compress($source, $this->workDir . '/x.pdf', 'extreme'));
+    }
+
+    /**
+     * Archivieren und verlustfrei Verkleinern erkennen keinen Text: Ohne
+     * Sprachangabe las Tesseract deutsche Scans als Englisch und legte das
+     * Ergebnis unsichtbar über die Seite (Nachscan 25.12.2026 N6-06).
+     */
+    public function test_scans_get_no_text_layer(): void {
+        if (!PDFOptimizeHelper::isPdfAAvailable() || !function_exists('imagecreatetruecolor') || !PDFPageHelper::isAvailable()) {
+            $this->markTestSkipped('ocrmypdf, GD oder mutool nicht verfügbar');
+        }
+        // Große, klare Schrift: Mit Erkennung stünde hier sicher Text
+        $small = imagecreatetruecolor(260, 60);
+        imagefill($small, 0, 0, (int) imagecolorallocate($small, 255, 255, 255));
+        imagestring($small, 5, 10, 10, 'Rechnung Nummer 4711', (int) imagecolorallocate($small, 0, 0, 0));
+        imagestring($small, 5, 10, 30, 'Gesamt 120 Euro', (int) imagecolorallocate($small, 0, 0, 0));
+        $page = imagescale($small, 1560, 360, IMG_BICUBIC);
+        $this->assertNotFalse($page);
+        // Ohne Alphakanal, sonst zählt pdfimages die Maske als zweites Bild
+        imagesavealpha($page, false);
+        imagepng($page, $this->workDir . '/scan.png');
+        $source = $this->workDir . '/scan.pdf';
+        $this->assertSame(1, PDFPageHelper::imagesToPdf([$this->workDir . '/scan.png'], $source, 'a4', 10.0));
+
+        $archive = $this->workDir . '/archiv.pdf';
+        $this->assertTrue(PDFOptimizeHelper::toPdfA($source, $archive, $notes));
+        $this->assertSame([], $notes);
+        $this->assertSame('', trim(PdfProbe::pageText($archive, 1)));
+        $this->assertSame(1, PdfProbe::imageCount($archive, 1), 'Das Bild der Seite fehlt');
+
+        $small = $this->workDir . '/klein.pdf';
+        PDFOptimizeHelper::compress($source, $small, PDFOptimizeHelper::LEVEL_LOSSLESS, failed: $failed);
+        $this->assertFalse($failed);
+        if (is_file($small)) {
+            $this->assertSame('', trim(PdfProbe::pageText($small, 1)));
+        }
     }
 
     public function test_pdfa_conversion_keeps_text(): void {

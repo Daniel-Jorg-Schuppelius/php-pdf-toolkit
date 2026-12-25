@@ -372,6 +372,8 @@
             "arguments": [
                 "-q",
                 "--skip-text",
+                "--tesseract-timeout",
+                "0",
                 "--output-type",
                 "pdf",
                 "--optimize",
@@ -388,6 +390,8 @@
             "arguments": [
                 "-q",
                 "--skip-text",
+                "--tesseract-timeout",
+                "0",
                 "--output-type",
                 "pdfa-2",
                 "[INPUT]",

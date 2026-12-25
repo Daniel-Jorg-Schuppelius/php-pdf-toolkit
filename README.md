@@ -222,7 +222,7 @@ Every external tool runs through `CommonToolkit\Helper\Shell` with a time limit 
 | `PAGE` | 120 s | one page: `pdftoppm` of a single page, first-page text probe, `tesseract`/`mogrify` per page |
 | `forSize()` | 180 s + 10 s per MB | whole-document text and page work: `pdftotext`, pdfbox, MuPDF scripts, `pdftk`, poppler split/merge, Ghostscript |
 | `forRendering()` | 180 s + 10 s per page | `pdftoppm`/`pdfimages` over many pages, `mutool draw -F trace` |
-| `forOcr()` | 180 s + 60 s per page | OCRmyPDF (also its optimizer and PDF/A, which OCR scanned pages via `--skip-text`) |
+| `forOcr()` | 180 s + 60 s per page | OCRmyPDF (also its optimizer and PDF/A, which recognise no text but still process every scanned page) |
 | `VERAPDF` | 300 s | veraPDF (PDF/A compliance) |
 | `PDFCRAFT` | 120 s | PdfCraft CLI (PDF/A fallback) |
 

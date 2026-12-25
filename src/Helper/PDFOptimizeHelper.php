@@ -31,8 +31,11 @@ use PDFToolkit\Enums\PdfToolNote;
  * gibt es bewusst nicht: `mutool clean -l` (1.25) schreibt Dateien, deren
  * Querverweise poppler nicht liest.
  *
- * Die OCRmyPDF-Wege ("verlustfrei", {@see toPdfA()}) rastern Seiten ohne Text
- * (--skip-text erkennt sie); seit 0.32.1 laufen sie nur, wenn jede Seite mit
+ * Die OCRmyPDF-Wege ("verlustfrei", {@see toPdfA()}) erkennen keinen Text:
+ * --skip-text überspringt nur Seiten, die schon Text haben, erst
+ * --tesseract-timeout 0 schaltet die Erkennung ab. Sie legte sonst eine
+ * englisch gelesene Textebene über deutsche Scans; wer eine will, nimmt vorher
+ * {@see PDFOcrHelper::makeSearchable()}. Seiten ohne Text rastern sie trotzdem; seit 0.32.1 laufen sie nur, wenn jede Seite mit
  * {@see RasterLimit::OCRMYPDF_DPI} unter der Pixelgrenze bleibt.
  */
 final class PDFOptimizeHelper {
@@ -304,8 +307,8 @@ final class PDFOptimizeHelper {
             return false;
         }
 
-        // OCRmyPDF erkennt mit --skip-text die Scanseiten (OCR je Seite); Ghostscript
-        // und MuPDF schreiben die Datei neu
+        // OCRmyPDF bereitet jede Scanseite auf, auch ohne Erkennung; Ghostscript und
+        // MuPDF schreiben die Datei neu
         $ocr = str_starts_with($executable, 'ocrmypdf');
         // Dabei rastert OCRmyPDF die MediaBox mit selbst gewählter Auflösung: zu große Seiten vorher abweisen
         if ($ocr && !RasterLimit::fits($inputPath, RasterLimit::OCRMYPDF_DPI)) {
