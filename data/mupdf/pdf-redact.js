@@ -8,9 +8,9 @@
 //
 // Die Datei traegt je Zeile
 //   Seite<TAB>x0<TAB>y0<TAB>x1<TAB>y1   Rechteck in Punkten (1/72 Zoll) im
-//       Seitenraum der Anzeige: Ursprung oben links, y nach unten, Drehung der
-//       Seite bereits angewandt - so wie pdftotext -bbox die Woerter liefert.
-//       Seite 1-basiert.
+//       Seitenraum der Anzeige: Ursprung oben links in der CropBox, y nach
+//       unten, Drehung der Seite bereits angewandt, UserUnit nicht - so wie
+//       PDFRedactHelper::findText die Fundstellen liefert. Seite 1-basiert.
 //   term<TAB>Begriff                    Suchbegriff (beliebig viele Zeilen)
 //   pages<TAB>1,2,5                     Seiten, auf denen Inhalt und
 //       Anmerkungen bereinigt werden; ohne die Zeile alle
@@ -23,8 +23,9 @@
 // - Seitenminiaturen (/Thumb) und private Anwendungsdaten (/PieceInfo) fallen
 //   weg: beide koennen die Seite zeigen, wie sie vor dem Schwaerzen war.
 //
-// Mit Begriffen (verglichen ohne Gross-/Kleinschreibung und Leerraum, in
-// PDFDocEncoding, UTF-16 und UTF-8):
+// Mit Begriffen (verglichen ohne Gross-/Kleinschreibung, Leerraum und
+// Trennstriche zwischen Buchstaben, zusammengesetzt wie zerlegt geschrieben,
+// in PDFDocEncoding, UTF-16 und UTF-8):
 // - Info-Eintraege mit Treffer und die XMP-Metadaten mit Treffer
 // - Anmerkungen der gewaehlten Seiten mit Treffer (Text, Rich Text, Autor,
 //   Popup, Link-Ziel, Erscheinungsbild) samt Antworten; Formularfelder mit
@@ -75,6 +76,12 @@ var input = args[0];
 var output = args[1];
 var lines = String(read(args[2])).split("\n");
 
+// MuJS in 1.19 und 1.21 liest parseFloat("-50") als NaN (nur "-50.5" geht):
+// das Vorzeichen selbst abtrennen. Negativ sind Flaechen vor der CropBox.
+function coordinate(text) {
+    return text.charAt(0) === "-" ? -parseFloat(text.substring(1)) : parseFloat(text);
+}
+
 var doc = openPdf(input);
 var count = doc.countPages();
 
@@ -110,7 +117,7 @@ for (var l = 0; l < lines.length; l++) {
     if (isNaN(page) || page < 1 || page > count) fail("Seite " + parts[0] + " gibt es nicht (" + count + " Seiten)");
     var box = [];
     for (var i = 1; i < 5; i++) {
-        var v = parseFloat(parts[i]);
+        var v = coordinate(parts[i]);
         if (isNaN(v)) fail("Koordinate fehlt: " + line);
         box.push(v);
     }
@@ -420,6 +427,36 @@ if (NEEDLES.length > 0) {
 
 // ------------------------------------------------------------ Schwaerzen
 
+// Rechteck der Anzeige im Nutzerraum der Seite ([x0, y0, x1, y1], y nach oben);
+// null, wenn die Seite keine lesbare Box hat. MuPDF rechnet UserUnit in seinen
+// Seitenraum ein und beschneidet die CropBox je Version verschieden - deshalb
+// entsteht /Rect hier selbst statt ueber setRect().
+function userRect(page, rect) {
+    var box = toRect(lookup(page, "MediaBox")) === null ? [0, 0, 612, 792] : visibleBox(page);
+    var angle = normalizeAngle(rotation(page));
+    function point(x, y) {
+        if (angle === 90) return [box[0] + y, box[1] + x];
+        if (angle === 180) return [box[2] - x, box[1] + y];
+        if (angle === 270) return [box[2] - y, box[3] - x];
+        return [box[0] + x, box[3] - y];
+    }
+    var a = point(rect[0], rect[1]);
+    var b = point(rect[2], rect[3]);
+    var user = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+    for (var i = 0; i < 4; i++) if (typeof user[i] !== "number" || isNaN(user[i])) return null;
+    return user;
+}
+
+// Setzt /Rect der zuletzt angelegten Anmerkung
+function placeRedaction(page, user) {
+    var annots = page.get("Annots");
+    var last = isMissing(annots) || !annots.isArray() || annots.length === 0 ? null : annots.get(annots.length - 1);
+    if (isMissing(last) || nameOf(last.get("Subtype")) !== "Redact") fail("Schwaerzung nicht angelegt");
+    var numbers = doc.newArray();
+    for (var i = 0; i < 4; i++) numbers.push(user[i]);
+    last.put("Rect", numbers);
+}
+
 var pages = Object.keys(perPage);
 for (var p = 0; p < pages.length; p++) {
     var number = parseInt(pages[p], 10);
@@ -429,6 +466,8 @@ for (var p = 0; p < pages.length; p++) {
         var annot = pdfPage.createAnnotation("Redact");
         annot.setRect(rects[r]);
         if (typeof annot.update === "function") annot.update();
+        var user = userRect(doc.findPage(number - 1), rects[r]);
+        if (user !== null) placeRedaction(doc.findPage(number - 1), user);
     }
     // true = schwarze Flaeche zeichnen, 2 = Bildpixel unter der Flaeche entfernen
     pdfPage.applyRedactions(true, 2);
@@ -480,8 +519,21 @@ if ((report.eInvoice || (redacted && XMP_INVOICE !== "")) && hasKey(root, "Metad
     report.metadataRemoved = true;
 }
 
+// Warum der Begriff auf einer Seite stehen bleibt. Die Orte stehen am Ende der
+// Meldung hinter dem letzten Doppelpunkt - Aufrufer lesen sie dort.
+function pageReasons(places) {
+    var reasons = [];
+    for (var i = 0; i < places.length; i++) {
+        if (places[i].indexOf("content@page:") !== 0) continue;
+        var number = places[i].substring(13);
+        reasons.push("Seite " + number + (perPage[number] ? " neben den Rechtecken" : " im Inhaltsstrom, aber nicht als Seitentext auffindbar"));
+    }
+    return reasons.length === 0 ? "" : " (" + reasons.join("; ") + ")";
+}
+
 if (left.length > 0) {
-    reject("der Suchbegriff steht an " + left.length + " Stelle(n), die sich nicht entfernen lassen: " + left.slice(0, 8).join(", "));
+    var shown = left.slice(0, 8);
+    reject("der Suchbegriff steht an " + left.length + " Stelle(n), die sich nicht entfernen lassen" + pageReasons(shown) + ": " + shown.join(", "));
 }
 
 // Neue Datei ohne Nachtrag; garbage schreibt nur, was noch ein Verweis

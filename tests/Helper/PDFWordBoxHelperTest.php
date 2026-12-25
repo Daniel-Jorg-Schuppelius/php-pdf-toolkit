@@ -14,7 +14,7 @@ namespace Tests\Helper;
 
 use PDFToolkit\Config\Config;
 use PDFToolkit\Entities\WordBox;
-use PDFToolkit\Helper\PDFWordBoxHelper;
+use PDFToolkit\Helper\{PDFPageHelper, PDFWordBoxHelper};
 use Tests\Contracts\BaseTestCase;
 
 final class PDFWordBoxHelperTest extends BaseTestCase {
@@ -49,6 +49,33 @@ final class PDFWordBoxHelperTest extends BaseTestCase {
 
         $this->assertEqualsWithDelta(0.9, $boxes[1]->x, 1e-6);
         $this->assertEqualsWithDelta(0.98, $boxes[1]->y, 1e-6);
+    }
+
+    /** pdftotext nennt die Seitengröße ungedreht, die Wörter in der Anzeige: rechts im Querformat läge ein Wort sonst außerhalb. */
+    public function test_text_layer_boxes_of_a_rotated_page_are_relative_to_the_displayed_page(): void {
+        if (!PDFPageHelper::isAvailable() || !PdfProbe::toolsAvailable() || !Config::getInstance()->isExecutableAvailable('pdftotext-bbox-layout')) {
+            $this->markTestSkipped('gs/mutool/pdftotext nicht verfügbar.');
+        }
+        $dir = sys_get_temp_dir() . '/pdf-wordbox-' . bin2hex(random_bytes(6));
+        mkdir($dir, 0700, true);
+        try {
+            $upright = PdfProbe::labelled($this, $dir, 1);
+            $this->assertSame(1, PDFPageHelper::rotate($upright, $dir . '/gedreht.pdf', 90));
+            $before = [];
+            foreach (PDFWordBoxHelper::fromTextLayer($upright) as $box) {
+                $before[$box->text] = $box;
+            }
+            $rotated = PDFWordBoxHelper::fromTextLayer($dir . '/gedreht.pdf');
+
+            $this->assertCount(count($before), $rotated);
+            foreach ($rotated as $box) {
+                // Drehung im Uhrzeigersinn: oben wird rechts, links wird oben
+                $this->assertEqualsWithDelta(1.0 - $before[$box->text]->y - $before[$box->text]->h, $box->x, 0.002, $box->text);
+                $this->assertEqualsWithDelta($before[$box->text]->x, $box->y, 0.002, $box->text);
+            }
+        } finally {
+            PdfProbe::removeDir($dir);
+        }
     }
 
     public function test_text_layer_boxes_of_a_labelled_probe_pdf_sit_where_the_labels_were_drawn(): void {

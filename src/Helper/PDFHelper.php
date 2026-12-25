@@ -637,8 +637,10 @@ final class PDFHelper {
                 $rotations[(int) $matches[1]] = (int) $matches[2];
             } elseif (preg_match('/^Page\s+(\d+)\s+(MediaBox|CropBox):\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s*$/', $line, $matches)) {
                 $boxes[(int) $matches[1]][$matches[2]] = [
-                    abs((float) $matches[5] - (float) $matches[3]),
-                    abs((float) $matches[6] - (float) $matches[4]),
+                    min((float) $matches[3], (float) $matches[5]),
+                    min((float) $matches[4], (float) $matches[6]),
+                    max((float) $matches[3], (float) $matches[5]),
+                    max((float) $matches[4], (float) $matches[6]),
                 ];
             }
         }
@@ -656,13 +658,23 @@ final class PDFHelper {
                 return [];
             }
             $rotation = $rotations[$page] ?? 0;
-            [$mediaWidth, $mediaHeight] = $boxes[$page]['MediaBox'];
-            [$cropWidth, $cropHeight] = $boxes[$page]['CropBox'];
+            $media = $boxes[$page]['MediaBox'];
+            $crop = $boxes[$page]['CropBox'];
+            // Raender der CropBox in der MediaBox: links, unten, rechts, oben
+            $gaps = [$crop[0] - $media[0], $crop[1] - $media[1], $media[2] - $crop[2], $media[3] - $crop[3]];
+            [$cropLeft, $cropTop] = match ($rotation) {
+                90 => [$gaps[1], $gaps[0]],
+                180 => [$gaps[2], $gaps[1]],
+                270 => [$gaps[3], $gaps[2]],
+                default => [$gaps[0], $gaps[3]],
+            };
             $result[$page] = new PageBoxes(
                 pageNumber: $page,
-                mediaBox: new PageSize($mediaWidth, $mediaHeight, $page, $rotation),
-                cropBox: new PageSize($cropWidth, $cropHeight, $page, $rotation),
+                mediaBox: new PageSize($media[2] - $media[0], $media[3] - $media[1], $page, $rotation),
+                cropBox: new PageSize($crop[2] - $crop[0], $crop[3] - $crop[1], $page, $rotation),
                 rotation: $rotation,
+                cropLeftPt: $cropLeft,
+                cropTopPt: $cropTop,
             );
         }
 
