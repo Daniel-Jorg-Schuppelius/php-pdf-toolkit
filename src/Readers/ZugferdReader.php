@@ -16,7 +16,7 @@ use CommonToolkit\Helper\FileSystem\{File, Folder};
 use CommonToolkit\Helper\Shell;
 use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Config\Config;
-use PDFToolkit\Helper\{TempPath, ToolTimeout};
+use PDFToolkit\Helper\{PDFAttachmentHelper, TempPath, ToolTimeout};
 
 /**
  * Reader für ZUGFeRD/Factur-X PDFs.
@@ -51,7 +51,7 @@ final class ZugferdReader {
         'xrechnung.xml',
     ];
 
-    /** Ausgabename des per -savefile geholten Anhangs im Arbeitsverzeichnis */
+    /** Ausgabename des entnommenen Anhangs im Arbeitsverzeichnis, gleich welchen Namen er trägt */
     private const OUTPUT_NAME = 'attachment.xml';
 
     private Config $config;
@@ -69,9 +69,10 @@ final class ZugferdReader {
             return $this->available;
         }
 
-        // pdftk oder pdfdetach (poppler) benötigt - prüfe die spezifischen Befehle
+        // Nur pdfdetach (poppler): pdftk entpackt ausschließlich unter den eingebetteten
+        // Namen, und seine dump_data-Ausgabe nennt Anhänge gar nicht
         $this->available = $this->config->buildCommand('pdfdetach-list', ['[PDF-FILE]' => '/test']) !== null
-            || $this->config->buildCommand('pdftk-dump', ['[PDF-FILE]' => '/test']) !== null;
+            && $this->config->buildCommand(PDFAttachmentHelper::SAVE_ONE_COMMAND, ['[NUMBER]' => '1', '[OUTPUT-FILE]' => '/test', '[PDF-FILE]' => '/test']) !== null;
 
         return $this->available;
     }
@@ -85,7 +86,7 @@ final class ZugferdReader {
      * @return bool True wenn eine eingebettete Rechnung gefunden wurde
      */
     public function isZugferdPdf(string $pdfPath): bool {
-        $attachments = $this->listAttachments($pdfPath);
+        $attachments = $this->numberedAttachments($pdfPath);
 
         foreach ($attachments as $filename) {
             if ($this->isInvoiceFile($filename)) {
@@ -119,11 +120,11 @@ final class ZugferdReader {
             return null;
         }
 
-        $attachments = $this->listAttachments($pdfPath);
+        $attachments = $this->numberedAttachments($pdfPath);
 
         foreach (self::INVOICE_FILENAMES as $invoiceFilename) {
-            if (in_array($invoiceFilename, $attachments, true)) {
-                $xml = $this->extractAttachment($pdfPath, $invoiceFilename);
+            foreach (array_keys($attachments, $invoiceFilename, true) as $number) {
+                $xml = $this->extractByNumber($pdfPath, $number);
                 if ($xml !== null) {
                     $this->logDebug('Extracted ZUGFeRD XML', [
                         'pdf' => $pdfPath,
@@ -146,13 +147,13 @@ final class ZugferdReader {
     /**
      * Erste XML-Anlage, deren Inhalt nach einer E-Rechnung aussieht.
      *
-     * @param array<string> $attachments
+     * @param array<int, string> $attachments {@see numberedAttachments()}
      * @return array{filename: string, xml: string}|null
      */
     private function invoiceByContent(string $pdfPath, array $attachments): ?array {
-        foreach ($attachments as $filename) {
+        foreach ($attachments as $number => $filename) {
             if (str_ends_with(strtolower($filename), '.xml')) {
-                $xml = $this->extractAttachment($pdfPath, $filename);
+                $xml = $this->extractByNumber($pdfPath, $number);
                 if ($xml !== null && $this->looksLikeInvoiceXml($xml)) {
                     $this->logDebug('Extracted XML attachment as invoice', [
                         'pdf' => $pdfPath,
@@ -167,72 +168,28 @@ final class ZugferdReader {
     }
 
     /**
-     * Listet alle eingebetteten Dateien (Attachments) in der PDF auf.
+     * Listet alle eingebetteten Dateien (Attachments) in der PDF auf, in der
+     * Reihenfolge der Datei und ohne Leerraum am Rand der Namen.
      *
      * @param string $pdfPath Pfad zur PDF-Datei
-     * @return string[] Liste der Dateinamen
+     * @return list<string> Liste der Dateinamen
      */
     public function listAttachments(string $pdfPath): array {
+        return array_values($this->numberedAttachments($pdfPath));
+    }
+
+    /**
+     * Namen der Anhänge unter ihrer Nummer (1 = erster Anhang); namenlose fehlen.
+     *
+     * @return array<int, string>
+     */
+    private function numberedAttachments(string $pdfPath): array {
         if (!$this->isAvailable()) {
-            $this->logError('No PDF attachment tool available (pdfdetach or pdftk required)');
+            $this->logError('No PDF attachment tool available (pdfdetach required)');
             return [];
         }
 
-        // Versuche pdfdetach (poppler)
-        if ($this->config->buildCommand('pdfdetach-list', ['[PDF-FILE]' => $pdfPath]) !== null) {
-            return $this->listAttachmentsWithPdfdetach($pdfPath);
-        }
-
-        // Fallback: pdftk
-        if ($this->config->buildCommand('pdftk-dump', ['[PDF-FILE]' => $pdfPath]) !== null) {
-            return $this->listAttachmentsWithPdftk($pdfPath);
-        }
-
-        return [];
-    }
-
-    /**
-     * Extrahiert eine spezifische eingebettete Datei aus der PDF.
-     *
-     * @param string $pdfPath Pfad zur PDF-Datei
-     * @param string $filename Name der eingebetteten Datei
-     * @return string|null Dateiinhalt oder null bei Fehler
-     */
-    public function extractAttachment(string $pdfPath, string $filename): ?string {
-        if (!$this->isAvailable()) {
-            return null;
-        }
-
-        // Privates Arbeitsverzeichnis: der Anhang ist Dokumentinhalt
-        $tempDir = TempPath::directory('zugferd');
-
-        try {
-            // Versuche pdfdetach
-            if ($this->config->buildCommand('pdfdetach-savefile', ['[FILENAME]' => [$filename], '[OUTPUT-FILE]' => $tempDir . '/' . self::OUTPUT_NAME, '[PDF-FILE]' => $pdfPath]) !== null) {
-                return $this->extractWithPdfdetach($pdfPath, $filename, $tempDir);
-            }
-
-            // Fallback: pdftk
-            if ($this->config->buildCommand('pdftk-unpack', ['[PDF-FILE]' => $pdfPath, '[OUTPUT-DIR]' => $tempDir]) !== null) {
-                return $this->extractWithPdftk($pdfPath, $filename, $tempDir);
-            }
-        } finally {
-            // Cleanup
-            $this->cleanupTempDir($tempDir);
-        }
-
-        return null;
-    }
-
-    /**
-     * Listet Attachments mit pdfdetach (poppler-utils).
-     *
-     * @return list<string>
-     */
-    private function listAttachmentsWithPdfdetach(string $pdfPath): array {
-        $command = $this->config->buildCommand('pdfdetach-list', [
-            '[PDF-FILE]' => $pdfPath,
-        ]);
+        $command = $this->config->buildCommand('pdfdetach-list', ['[PDF-FILE]' => $pdfPath]);
         if ($command === null) {
             return [];
         }
@@ -246,10 +203,9 @@ final class ZugferdReader {
         }
 
         $attachments = [];
-        foreach ($output as $line) {
-            // Format: "1: filename.xml"
-            if (preg_match('/^\d+:\s+(.+)$/', trim($line), $matches)) {
-                $attachments[] = trim($matches[1]);
+        foreach (PDFAttachmentHelper::parseList($output) as $index => $name) {
+            if (trim($name) !== '') {
+                $attachments[$index + 1] = trim($name);
             }
         }
 
@@ -257,127 +213,42 @@ final class ZugferdReader {
     }
 
     /**
-     * Listet Attachments mit pdftk.
+     * Extrahiert eine spezifische eingebettete Datei aus der PDF; tragen mehrere
+     * denselben Namen, die erste.
      *
-     * @return list<string>
+     * @param string $pdfPath Pfad zur PDF-Datei
+     * @param string $filename Name der eingebetteten Datei
+     * @return string|null Dateiinhalt oder null bei Fehler
      */
-    private function listAttachmentsWithPdftk(string $pdfPath): array {
-        $command = $this->config->buildCommand('pdftk-dump', [
-            '[PDF-FILE]' => $pdfPath,
-        ]);
-        if ($command === null) {
-            return [];
+    public function extractAttachment(string $pdfPath, string $filename): ?string {
+        if (!$this->isAvailable()) {
+            return null;
         }
 
-        $output = [];
-        $returnCode = 0;
-        // pdftk (Java) liest fuer dump_data das ganze Dokument
-        Shell::executeShellCommand($command, $output, $returnCode, timeout: ToolTimeout::forSize($pdfPath));
+        $number = array_search(trim($filename), $this->numberedAttachments($pdfPath), true);
 
-        if ($returnCode !== 0) {
-            return [];
-        }
-
-        $attachments = [];
-        $inAttachment = false;
-
-        foreach ($output as $line) {
-            if (str_starts_with($line, 'EmbeddedFile')) {
-                $inAttachment = true;
-            } elseif ($inAttachment && str_starts_with($line, 'EmbeddedFileName:')) {
-                $attachments[] = trim(substr($line, strlen('EmbeddedFileName:')));
-            } elseif ($inAttachment && $line === '') {
-                $inAttachment = false;
-            }
-        }
-
-        return $attachments;
+        return $number === false ? null : $this->extractByNumber($pdfPath, $number);
     }
 
     /**
-     * Extrahiert Attachment mit pdfdetach.
+     * Inhalt des Anhangs mit dieser Nummer (1 = erster Eintrag der Liste).
+     *
+     * Entnommen wird nach der Nummer unter einem festen Namen: Der Anhangname
+     * stammt aus dem Dokument und darf keinen Pfad bestimmen. `pdfdetach -saveall`
+     * schriebe ALLE Anhänge unter ihren Namen - "../x" landet mit poppler vor
+     * 24.03 neben dem Arbeitsverzeichnis (Scan 25.12.2026, T2-04).
      */
-    private function extractWithPdfdetach(string $pdfPath, string $filename, string $tempDir): ?string {
-        // Fester Ausgabename: der Anhangname stammt aus dem Dokument und darf
-        // keinen Pfad bestimmen ("../x.xml" schrieb sonst neben das Temp-Verzeichnis)
-        $outputPath = $tempDir . '/' . self::OUTPUT_NAME;
+    private function extractByNumber(string $pdfPath, int $number): ?string {
+        // Privates Arbeitsverzeichnis: der Anhang ist Dokumentinhalt
+        $tempDir = TempPath::directory('zugferd');
 
-        // Der Anhangname stammt aus dem Dokument: als Liste, damit er genau ein Argument bleibt
-        $command = $this->config->buildCommand('pdfdetach-savefile', [
-            '[FILENAME]' => [$filename],
-            '[OUTPUT-FILE]' => $outputPath,
-            '[PDF-FILE]' => $pdfPath,
-        ]);
-        if ($command === null) {
-            return null;
+        try {
+            $outputPath = $tempDir . '/' . self::OUTPUT_NAME;
+
+            return PDFAttachmentHelper::extractOne($pdfPath, $number, $outputPath) ? File::read($outputPath) : null;
+        } finally {
+            Folder::delete($tempDir, true);
         }
-
-        $output = [];
-        $returnCode = 0;
-        $timeout = ToolTimeout::forSize($pdfPath);
-        Shell::executeShellCommand($command, $output, $returnCode, timeout: $timeout);
-
-        if ($returnCode !== 0 || !File::exists($outputPath)) {
-            // Versuche mit saveall - es schreibt unter den Anhangnamen, gelesen
-            // wird deshalb nur ein Name ohne Pfadanteil
-            if (!self::isPlainName($filename)) {
-                return null;
-            }
-            $outputPath = $tempDir . '/' . $filename;
-            $command = $this->config->buildCommand('pdfdetach-saveall', [
-                '[OUTPUT-DIR]' => $tempDir,
-                '[PDF-FILE]' => $pdfPath,
-            ]);
-            if ($command !== null) {
-                Shell::executeShellCommand($command, $output, $returnCode, timeout: $timeout);
-            }
-
-            // Nach einem Abbruch ist die Datei womöglich nur halb geschrieben
-            if ($returnCode === Shell::EXIT_TIMEOUT || !File::exists($outputPath)) {
-                return null;
-            }
-        }
-
-        return File::read($outputPath);
-    }
-
-    /**
-     * Extrahiert Attachment mit pdftk.
-     */
-    private function extractWithPdftk(string $pdfPath, string $filename, string $tempDir): ?string {
-        // pdftk schreibt unter den Anhangnamen: nur Namen ohne Pfadanteil lesen
-        if (!self::isPlainName($filename)) {
-            return null;
-        }
-
-        $command = $this->config->buildCommand('pdftk-unpack', [
-            '[PDF-FILE]' => $pdfPath,
-            '[OUTPUT-DIR]' => $tempDir,
-        ]);
-        if ($command === null) {
-            return null;
-        }
-
-        $output = [];
-        $returnCode = 0;
-        Shell::executeShellCommand($command, $output, $returnCode, timeout: ToolTimeout::forSize($pdfPath));
-
-        // Nach einem Abbruch ist die Datei womöglich nur halb geschrieben
-        $outputPath = $tempDir . '/' . $filename;
-        if ($returnCode === Shell::EXIT_TIMEOUT || !File::exists($outputPath)) {
-            return null;
-        }
-
-        return File::read($outputPath);
-    }
-
-    /**
-     * Anhangname ohne Pfadanteil: kein Trenner, kein "." oder "..", kein
-     * Nullbyte - nur dann darf er Teil eines Pfads im Arbeitsverzeichnis sein.
-     */
-    private static function isPlainName(string $filename): bool {
-        return $filename !== '' && $filename !== '.' && $filename !== '..'
-            && strpbrk($filename, "/\\\0") === false;
     }
 
     /**
@@ -409,16 +280,5 @@ final class ZugferdReader {
             || str_contains($xml, 'Invoice xmlns')
             || str_contains($xml, 'ubl:Invoice')
             || str_contains($xml, 'CreditNote xmlns');
-    }
-
-    /**
-     * Räumt temporäres Verzeichnis auf.
-     */
-    private function cleanupTempDir(string $dir): void {
-        if (!Folder::exists($dir)) {
-            return;
-        }
-
-        Folder::delete($dir, true);
     }
 }

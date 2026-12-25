@@ -56,11 +56,24 @@ final class PDFAttachmentHelper {
             return [];
         }
 
-        // "2 embedded files" dann je Zeile "1: name.ext"
+        return self::parseList($output);
+    }
+
+    /**
+     * Namen aus der Ausgabe von `pdfdetach -list` ("2 embedded files", dann je
+     * Zeile "1: name.ext"). Nur die jeweils nächste Nummer zählt: ein Name mit
+     * Zeilenumbruch darf keine Einträge vortäuschen, die Stelle in der Liste
+     * bleibt die Nummer für {@see extractOne()}.
+     *
+     * @internal
+     * @param list<string> $lines
+     * @return list<string>
+     */
+    public static function parseList(array $lines): array {
         $names = [];
-        foreach ($output as $line) {
-            if (preg_match('/^\s*\d+:\s(.*)$/', $line, $m) === 1) {
-                $names[] = $m[1];
+        foreach ($lines as $line) {
+            if (preg_match('/^\s*(\d+):(?:\s(.*))?$/', $line, $m) === 1 && (int) $m[1] === count($names) + 1) {
+                $names[] = $m[2] ?? '';
             }
         }
 
@@ -68,49 +81,30 @@ final class PDFAttachmentHelper {
     }
 
     /**
-     * Löst alle eingebetteten Dateien in einen Ordner. pdfdetach schreibt die
-     * Dateien unter ihrem eingebetteten Namen; gefährliche Namen (Pfade,
-     * Steuerzeichen) weist poppler ab, deshalb landen sie in einem eigenen,
-     * leeren Ordner.
+     * Löst alle eingebetteten Dateien in einen Ordner, jede nach ihrer Nummer
+     * ({@see extractOne()}) als "attachment-001.bin", "attachment-002.bin", ...
+     * Der eingebettete Name stammt aus der PDF und bestimmt keinen Pfad; er
+     * steht an derselben Stelle in {@see list()}.
      *
-     * @return list<string> Pfade in der Reihenfolge der Datei; leer ohne Anhänge oder bei Fehler
+     * @return list<string> Pfade in der Reihenfolge der Datei; leer ohne Anhänge oder
+     *                      wenn sich einer nicht lösen ließ (dann bleibt keine Datei zurück)
      */
     public static function extractAll(string $pdfPath, string $outputDir): array {
-        $config = Config::getInstance();
-        if (!$config->isExecutableAvailable('pdfdetach-saveall')) {
-            self::logError('pdfdetach ist nicht konfiguriert oder nicht verfügbar');
-            return [];
-        }
         $names = self::list($pdfPath);
         if ($names === []) {
             return [];
         }
 
         Folder::create($outputDir, 0700);
-        $command = $config->buildCommand('pdfdetach-saveall', ['[OUTPUT-DIR]' => $outputDir, '[PDF-FILE]' => $pdfPath]);
-        if ($command === null) {
-            self::logError('Konnte pdfdetach-Befehl nicht erstellen');
-            return [];
-        }
-
-        $output = [];
-        $returnCode = 0;
-        if (!Shell::executeShellCommand($command . ' 2>&1', $output, $returnCode, timeout: ToolTimeout::forSize($pdfPath)) || $returnCode !== 0) {
-            self::logError('pdfdetach -saveall fehlgeschlagen', ['returnCode' => $returnCode, 'output' => implode("\n", $output)]);
-            return [];
-        }
-
         $files = [];
-        foreach ($names as $name) {
-            $path = $outputDir . '/' . $name;
-            if (File::exists($path)) {
-                $files[] = $path;
-            }
-        }
-        // Namen, die pdfdetach anders schreibt (Pfadanteile): was sonst noch im Ordner liegt
-        foreach (Folder::findByPattern($outputDir, '*') as $path) {
-            if (!in_array($path, $files, true) && File::isFile($path)) {
-                $files[] = $path;
+        foreach (array_keys($names) as $index) {
+            $files[] = $path = sprintf('%s/attachment-%03d.bin', $outputDir, $index + 1);
+            if (!self::extractOne($pdfPath, $index + 1, $path)) {
+                foreach (array_filter($files, File::exists(...)) as $written) {
+                    File::delete($written);
+                }
+
+                return [];
             }
         }
 
@@ -124,8 +118,8 @@ final class PDFAttachmentHelper {
      * von {@see list()}) unter $targetPath (`pdfdetach -save <Nummer> -o <Datei>`):
      * den Ausgabepfad bestimmt der Aufrufer, der eingebettete Name - aus der PDF,
      * also vom Ersteller der Datei - berührt das Dateisystem nie. Anders als
-     * {@see extractAll()} hängt das nicht an popplers eigenem Schutz gegen
-     * Pfadanteile im Namen.
+     * `pdfdetach -saveall` hängt das nicht an popplers eigenem Schutz gegen
+     * Pfadanteile im Namen (erst ab 24.03, und nur ein Präfixvergleich).
      *
      * @return bool true, wenn die Datei danach unter $targetPath liegt (seit 0.34.0)
      */
@@ -208,8 +202,7 @@ final class PDFAttachmentHelper {
     public static function isAvailable(): bool {
         $config = Config::getInstance();
 
-        return $config->isExecutableAvailable('pdfdetach-list') && $config->isExecutableAvailable('pdfdetach-saveall')
-            && $config->isExecutableAvailable(self::SAVE_ONE_COMMAND);
+        return $config->isExecutableAvailable('pdfdetach-list') && $config->isExecutableAvailable(self::SAVE_ONE_COMMAND);
     }
 
     /** mutool für das Einbetten konfiguriert und vorhanden? */

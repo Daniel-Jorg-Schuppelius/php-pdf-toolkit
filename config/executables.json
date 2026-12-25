@@ -206,18 +206,6 @@
                 "[PDF-FILE]"
             ]
         },
-        "pdfdetach-saveall": {
-            "path": "pdfdetach",
-            "required": false,
-            "description": "PDF Attachment Extractor - Save all files",
-            "package": "poppler-utils",
-            "arguments": [
-                "-saveall",
-                "-o",
-                "[OUTPUT-DIR]",
-                "[PDF-FILE]"
-            ]
-        },
         "pdfdetach-save": {
             "path": "pdfdetach",
             "required": false,
@@ -229,28 +217,6 @@
                 "-o",
                 "[OUTPUT-FILE]",
                 "[PDF-FILE]"
-            ]
-        },
-        "pdftk-dump": {
-            "path": "pdftk",
-            "required": false,
-            "description": "PDF Toolkit - Dump metadata",
-            "package": "pdftk-java",
-            "arguments": [
-                "[PDF-FILE]",
-                "dump_data"
-            ]
-        },
-        "pdftk-unpack": {
-            "path": "pdftk",
-            "required": false,
-            "description": "PDF Toolkit - Unpack attachments",
-            "package": "pdftk-java",
-            "arguments": [
-                "[PDF-FILE]",
-                "unpack_files",
-                "output",
-                "[OUTPUT-DIR]"
             ]
         },
         "tesseract": {
