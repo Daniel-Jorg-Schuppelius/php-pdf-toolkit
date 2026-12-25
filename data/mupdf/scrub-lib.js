@@ -1117,6 +1117,38 @@ function pageIndex(doc) {
     return index;
 }
 
+// ------------------------------------------------------------ Schwaerzungen
+
+// Rechteck der Anzeige im Nutzerraum der Seite ([x0, y0, x1, y1], y nach oben);
+// null, wenn die Seite keine lesbare Box hat. MuPDF rechnet UserUnit in seinen
+// Seitenraum ein und beschneidet die CropBox je Version verschieden - deshalb
+// entsteht /Rect hier selbst statt ueber setRect().
+function userRect(page, rect) {
+    var box = toRect(lookup(page, "MediaBox")) === null ? [0, 0, 612, 792] : visibleBox(page);
+    var angle = normalizeAngle(rotation(page));
+    function point(x, y) {
+        if (angle === 90) return [box[0] + y, box[1] + x];
+        if (angle === 180) return [box[2] - x, box[1] + y];
+        if (angle === 270) return [box[2] - y, box[3] - x];
+        return [box[0] + x, box[3] - y];
+    }
+    var a = point(rect[0], rect[1]);
+    var b = point(rect[2], rect[3]);
+    var user = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+    for (var i = 0; i < 4; i++) if (typeof user[i] !== "number" || isNaN(user[i])) return null;
+    return user;
+}
+
+// Setzt /Rect der zuletzt angelegten Anmerkung
+function placeRedaction(doc, page, user) {
+    var annots = page.get("Annots");
+    var last = isMissing(annots) || !annots.isArray() || annots.length === 0 ? null : annots.get(annots.length - 1);
+    if (isMissing(last) || nameOf(last.get("Subtype")) !== "Redact") fail("Schwaerzung nicht angelegt");
+    var numbers = doc.newArray();
+    for (var i = 0; i < 4; i++) numbers.push(user[i]);
+    last.put("Rect", numbers);
+}
+
 // ------------------------------------------------------------ Eingebettete Dateien
 
 // Namen, unter denen ZUGFeRD, Factur-X und XRechnung ihre Rechnungsdaten einbetten

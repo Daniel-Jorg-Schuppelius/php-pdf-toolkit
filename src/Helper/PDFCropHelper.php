@@ -13,9 +13,9 @@ declare(strict_types=1);
 namespace PDFToolkit\Helper;
 
 use CommonToolkit\Helper\FileSystem\{File, Folder};
-use CommonToolkit\Helper\Shell;
 use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Config\Config;
+use PDFToolkit\Enums\PdfToolNote;
 
 /**
  * Helper-Klasse für PDF-Zuschnitt (Cropping).
@@ -31,6 +31,10 @@ final class PDFCropHelper {
      *
      * Die CropBox wird in PDF-Punkten (1pt = 1/72 Zoll) angegeben.
      * Koordinatenursprung ist unten links.
+     *
+     * Abgeschnittener Text ist danach weg, ein Bild bleibt ganz in der Datei
+     * (auch der abgeschnittene Teil eines Scans). Wer das Ergebnis weitergibt,
+     * ruft danach {@see removeHiddenContent()} auf.
      *
      * @param string $inputPath Pfad zur Quell-PDF
      * @param string $outputPath Pfad zur Ziel-PDF
@@ -501,7 +505,10 @@ final class PDFCropHelper {
      *
      * Jeder Teil wird eine eigene Seite, die den Inhalt der Originalseite
      * mitbenutzt und nur einen anderen Seitenrahmen bekommt: nichts wird neu
-     * gerendert, Text bleibt Text, die Datei wächst kaum. Reihenfolge: Seite
+     * gerendert, Text bleibt Text, die Datei wächst kaum. Die Ränder werden
+     * aus dem Inhalt entfernt, nicht nur ausgeblendet; wo das nicht ganz
+     * gelingt, steht {@see PdfToolNote::CutContentRemains} in $notes.
+     * Lesezeichen auf eine Seite zeigen auf ihren ersten Teil. Reihenfolge: Seite
      * für Seite, je Seite zeilenweise von oben nach unten und von links nach
      * rechts - so, wie die Seite angezeigt wird (/Rotate ist berücksichtigt).
      * Seiten außerhalb von $firstPage..$lastPage bleiben unverändert an ihrer
@@ -514,6 +521,8 @@ final class PDFCropHelper {
      * @param int $firstPage Erste zu zerlegende Seite (1-basiert)
      * @param int $lastPage Letzte zu zerlegende Seite (0 = bis zur letzten)
      * @param array<float> $margins CSS-Shorthand-Margins in Punkten (1–4 Werte: top, right, bottom, left), in Anzeigeausrichtung
+     * @param list<PdfToolNote>|null $notes Hinweise zum Ergebnis
+     * @param-out list<PdfToolNote> $notes
      * @return int|null Seitenzahl des Ergebnisses, null bei Fehler
      */
     public static function cropToGrid(
@@ -523,9 +532,10 @@ final class PDFCropHelper {
         int $columns,
         int $firstPage = 1,
         int $lastPage = 0,
-        array $margins = []
+        array $margins = [],
+        ?array &$notes = null
     ): ?int {
-        $pages = self::runGridSplit($inputPath, $outputPath, $rows, $columns, $firstPage, $lastPage, $margins, false);
+        $pages = self::runGridSplit($inputPath, $outputPath, $rows, $columns, $firstPage, $lastPage, $margins, false, $notes);
         if ($pages === null) {
             return null;
         }
@@ -543,6 +553,13 @@ final class PDFCropHelper {
      * eigene Datei - auch die unverändert übernommenen Seiten außerhalb des
      * Seitenbereichs.
      *
+     * Jede Datei trägt nur ihr Feld: Text, Linien und Bildteile der
+     * Nachbarfelder werden entfernt, denn die Teile gehen oft an verschiedene
+     * Empfänger. Bilder, die über die Schnittkante reichen (Scans), werden
+     * dafür neu gepackt; eine Datei kann dadurch größer werden als das
+     * JPEG der Quelle. Was nicht zu entfernen war, meldet
+     * {@see PdfToolNote::CutContentRemains} in $notes.
+     *
      * @param string $inputPath Pfad zur Quell-PDF
      * @param string $outputDir Verzeichnis für die Teile (wird angelegt)
      * @param int $rows Zeilen je Seite
@@ -550,6 +567,8 @@ final class PDFCropHelper {
      * @param int $firstPage Erste zu zerlegende Seite (1-basiert)
      * @param int $lastPage Letzte zu zerlegende Seite (0 = bis zur letzten)
      * @param array<float> $margins CSS-Shorthand-Margins in Punkten (1–4 Werte: top, right, bottom, left), in Anzeigeausrichtung
+     * @param list<PdfToolNote>|null $notes Hinweise zum Ergebnis
+     * @param-out list<PdfToolNote> $notes
      * @return list<string> Pfade der Teile in Ergebnisreihenfolge, leer bei Fehler
      */
     public static function cropToGridFiles(
@@ -559,18 +578,25 @@ final class PDFCropHelper {
         int $columns,
         int $firstPage = 1,
         int $lastPage = 0,
-        array $margins = []
+        array $margins = [],
+        ?array &$notes = null
     ): array {
         Folder::create($outputDir);
+        $pattern = '[0-9][0-9][0-9][0-9][0-9][0-9].pdf';
+        $older = Folder::findByPattern($outputDir, $pattern);
 
-        $pages = self::runGridSplit($inputPath, $outputDir, $rows, $columns, $firstPage, $lastPage, $margins, true);
+        $pages = self::runGridSplit($inputPath, $outputDir, $rows, $columns, $firstPage, $lastPage, $margins, true, $notes);
         if ($pages === null) {
+            // Ein halber Satz Teile soll nicht als Ergebnis liegen bleiben
+            foreach (array_diff(Folder::findByPattern($outputDir, $pattern), $older) as $part) {
+                File::delete($part);
+            }
             return [];
         }
 
         // Das Skript nummeriert sechsstellig mit führenden Nullen - die
         // Sortierung nach Namen ist die Ergebnisreihenfolge
-        $files = Folder::findByPattern($outputDir, '[0-9][0-9][0-9][0-9][0-9][0-9].pdf');
+        $files = Folder::findByPattern($outputDir, $pattern);
         sort($files, SORT_STRING);
 
         if (count($files) !== $pages) {
@@ -588,6 +614,8 @@ final class PDFCropHelper {
      * Ruft das MuPDF-Skript data/mupdf/grid-split.js auf.
      *
      * @param array<float> $margins
+     * @param list<PdfToolNote>|null $notes
+     * @param-out list<PdfToolNote> $notes
      * @return int|null Seitenzahl des Ergebnisses laut Skript, null bei Fehler
      */
     private static function runGridSplit(
@@ -598,8 +626,10 @@ final class PDFCropHelper {
         int $firstPage,
         int $lastPage,
         array $margins,
-        bool $separate
+        bool $separate,
+        ?array &$notes
     ): ?int {
+        $notes = [];
         if ($rows < 1 || $columns < 1) {
             self::logError('Zeilen und Spalten müssen mindestens 1 sein', ['rows' => $rows, 'columns' => $columns]);
             return null;
@@ -615,19 +645,11 @@ final class PDFCropHelper {
             return null;
         }
 
-        $config = Config::getInstance();
-        if (!$config->isExecutableAvailable('mutool-grid-split')) {
-            self::logError('mutool (mutool-grid-split) ist nicht konfiguriert oder nicht verfügbar');
-            return null;
-        }
-
         [$mTop, $mRight, $mBottom, $mLeft] = !empty($margins)
             ? self::normalizeMargins($margins)
             : [0.0, 0.0, 0.0, 0.0];
 
-        $command = $config->buildCommand('mutool-grid-split', [
-            '[SCRIPT]' => PDFPageHelper::scriptPath('grid-split.js'),
-            '[LIB]' => PDFPageHelper::libraryPath(),
+        $pages = PDFPageHelper::runScript('mutool-grid-split', 'grid-split.js', [
             '[INPUT]' => $inputPath,
             '[OUTPUT]' => $output,
             '[ROWS]' => (string) $rows,
@@ -639,27 +661,8 @@ final class PDFCropHelper {
             '[MARGIN-BOTTOM]' => number_format(max(0.0, (float) $mBottom), 2, '.', ''),
             '[MARGIN-LEFT]' => number_format(max(0.0, (float) $mLeft), 2, '.', ''),
             '[LAYOUT]' => $separate ? 'separate' : 'single',
-        ]);
-
-        if ($command === null) {
-            self::logError('Konnte mutool-grid-split Befehl nicht erstellen');
-            return null;
-        }
-
-        $output = [];
-        $returnCode = 0;
-        if (!Shell::executeShellCommand($command . ' 2>&1', $output, $returnCode, timeout: ToolTimeout::forSize($inputPath)) || $returnCode !== 0) {
-            self::logError('PDF-Zerlegung fehlgeschlagen', [
-                'returnCode' => $returnCode,
-                'output' => implode("\n", $output),
-            ]);
-            return null;
-        }
-
-        // Letzte Ausgabezeile des Skripts: Seitenzahl des Ergebnisses
-        $pages = (int) trim((string) end($output));
-        if ($pages < 1) {
-            self::logError('PDF-Zerlegung ohne Ergebnis', ['output' => implode("\n", $output)]);
+        ], notes: $notes);
+        if ($pages === null) {
             return null;
         }
 
@@ -669,6 +672,35 @@ final class PDFCropHelper {
             'pages' => $pages,
             'separate' => $separate,
         ]);
+
+        return $pages;
+    }
+
+    /**
+     * Entfernt auf jeder Seite, was außerhalb der sichtbaren Seite (CropBox)
+     * steht: Text, Linien, Bildteile. Gedacht nach einem Zuschnitt, dessen
+     * Ergebnis das Haus verlässt - Ghostscript ({@see cropToBox()}, die
+     * Hälften) nimmt abgeschnittenen Text heraus, lässt ein Bild aber ganz in
+     * der Datei: Bei einem Scan steht die andere Hälfte weiter darin.
+     *
+     * Bilder an der Schnittkante werden neu gepackt; aus einem JPEG wird ein
+     * verlustfreies, größeres Bild. Was in den Ausschnitt hineinragt, bleibt.
+     *
+     * @param list<PdfToolNote>|null $notes {@see PdfToolNote::CutContentRemains}, wenn etwas stehen blieb
+     * @param-out list<PdfToolNote> $notes
+     * @return int|null Seitenzahl, null bei Fehler
+     */
+    public static function removeHiddenContent(string $inputPath, string $outputPath, ?array &$notes = null): ?int {
+        $notes = [];
+        if (!PDFHelper::isValidPdf($inputPath)) {
+            self::logError('Ungültige PDF-Datei', ['path' => $inputPath]);
+            return null;
+        }
+        $pages = PDFPageHelper::runScript('mutool-page-cut', 'page-cut.js', ['[INPUT]' => $inputPath, '[OUTPUT]' => $outputPath], notes: $notes);
+        if ($pages === null || !File::exists($outputPath)) {
+            return null;
+        }
+        self::logInfo('Abgeschnittenen Inhalt entfernt', ['input' => $inputPath, 'pages' => $pages]);
 
         return $pages;
     }

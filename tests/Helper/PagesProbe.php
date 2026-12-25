@@ -63,6 +63,28 @@ final class PagesProbe {
         return $path;
     }
 
+    /**
+     * Zwei Seiten mit gemeinsamen Ressourcen, deren Formen nur aus Ziffern
+     * bestehende Namen tragen (kommt bei Scannern und Druckertreibern vor).
+     * Ältere MuPDF-Skripte finden solche Einträge nicht über ihren Namen.
+     */
+    public static function digitNames(string $path): string {
+        $form = static fn (string $text): string => self::stream('/Type /XObject /Subtype /Form /BBox [0 0 300 40] /Resources << /Font << /F1 5 0 R >> >>', "BT /F1 12 Tf 5 5 Td ($text) Tj ET");
+
+        return self::write($path, [
+            1 => '<< /Type /Catalog /Pages 2 0 R >>',
+            2 => '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 600 800] /Resources 10 0 R >>',
+            3 => '<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>',
+            4 => '<< /Type /Page /Parent 2 0 R /Contents 7 0 R >>',
+            5 => '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+            6 => self::stream('', 'q 1 0 0 1 50 700 cm /00000014 Do Q q 1 0 0 1 50 100 cm /00000014 Do Q'),
+            7 => self::stream('', 'q 1 0 0 1 50 700 cm /00000015 Do Q'),
+            8 => $form('Bild eins'),
+            9 => $form('Bild zwei'),
+            10 => '<< /Font << /F1 5 0 R >> /XObject << /00000014 8 0 R /00000015 9 0 R >> >>',
+        ]);
+    }
+
     /** Dieselbe Datei mit Objektströmen, sofern qpdf da ist; sonst null */
     public static function withObjectStreams(string $pdf, string $output): ?string {
         shell_exec(sprintf('qpdf --object-streams=generate --compress-streams=y %s %s 2>&1', escapeshellarg($pdf), escapeshellarg($output)));

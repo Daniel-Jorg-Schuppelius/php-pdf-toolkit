@@ -609,10 +609,11 @@ final class PDFPageHelper {
 
     /** Zeit und Größe einer Datei; null, wenn es sie nicht gibt */
     private static function fileStamp(string $path): ?string {
-        if ($path === '' || !File::exists($path)) {
+        clearstatcache(true, $path);
+        // Beim Zerlegen in Einzeldateien ist die Ausgabe ein Ordner
+        if (!is_file($path)) {
             return null;
         }
-        clearstatcache(true, $path);
 
         return filemtime($path) . ':' . filesize($path);
     }

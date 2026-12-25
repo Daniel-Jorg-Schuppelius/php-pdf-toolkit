@@ -451,6 +451,15 @@ function plainName(name) {
     return name.replace(/#([0-9A-Fa-f][0-9A-Fa-f])/g, function (all, hex) { return String.fromCharCode(parseInt(hex, 16)); });
 }
 
+// Eintraege einer Ressourcenart als { Name: Wert }. Ueber eachEntry() statt
+// get(): Einen Namen aus Ziffern ("/00000014") haelt die JS-Schnittstelle fuer
+// einen Feldindex - get() findet ihn vor 1.23 nicht, put() scheitert immer.
+function namedEntries(group) {
+    var entries = {};
+    if (!isMissing(group) && group.isDictionary()) eachEntry(group, function (name, value) { entries[name] = value; });
+    return entries;
+}
+
 // Ressourcennamen, die der Inhalt einer Seite nennt - auch ueber Formen,
 // Muster, Masken, Type3-Zeichen und Erscheinungsbilder ohne eigene Ressourcen;
 // null = nicht lesbar
@@ -465,9 +474,10 @@ function usedNames(page, resources) {
             names.push(name);
         }
     }
+    var groups = {};
     function entry(kind, name) {
-        var group = resources.get(kind);
-        var value = isMissing(group) || !group.isDictionary() ? null : group.get(name);
+        if (groups[kind] === undefined) groups[kind] = namedEntries(resources.get(kind));
+        var value = groups[kind][name];
         return isMissing(value) || !value.isDictionary() ? null : value;
     }
     function scan(stream) {
@@ -555,21 +565,33 @@ function cutSharedResources(cut, pages, gonePages, owners) {
             cut.unsure = true;
             continue;
         }
-        pages[i].put("Resources", ownResources(cut.doc, resources, names));
+        pages[i].put("Resources", ownResources(cut.doc, resources, names, function () { cut.unsure = true; }));
     }
 }
 
-// Eigenes Ressourcen-Woerterbuch, in den SHARED_KINDS nur mit den genannten Namen
-function ownResources(doc, resources, names) {
+// Eigenes Ressourcen-Woerterbuch, in den SHARED_KINDS nur mit den genannten
+// Namen. Eine Art, in der ein genannter Name nur aus Ziffern besteht, bleibt
+// ganz (namedEntries) und wird ueber onWhole() gemeldet.
+function ownResources(doc, resources, names, onWhole) {
+    var wanted = {};
+    for (var n = 0; n < names.length; n++) wanted[names[n]] = true;
     var copy = doc.newDictionary();
     eachEntry(resources, function (kind, group) {
         if (SHARED_KINDS.indexOf(kind) < 0 || isMissing(group) || !group.isDictionary()) {
             copy.put(kind, group);
             return;
         }
+        var entries = namedEntries(group);
         var left = doc.newDictionary();
-        for (var n = 0; n < names.length; n++) if (hasKey(group, names[n])) left.put(names[n], group.get(names[n]));
-        copy.put(kind, left);
+        var dropped = false;
+        var whole = false;
+        for (var name in entries) {
+            if (wanted[name] !== true) dropped = true;
+            else if (/^[0-9]+$/.test(name)) whole = true;
+            else left.put(name, entries[name]);
+        }
+        if (whole && dropped) onWhole();
+        copy.put(kind, whole || !dropped ? group : left);
     });
     return copy;
 }

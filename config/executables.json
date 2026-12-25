@@ -496,6 +496,19 @@
                 "[LAYOUT]"
             ]
         },
+        "mutool-page-cut": {
+            "path": "mutool",
+            "required": false,
+            "description": "MuPDF: Inhalt ausserhalb der sichtbaren Seite entfernen (data/mupdf/page-cut.js)",
+            "package": "mupdf-tools",
+            "arguments": [
+                "run",
+                "[SCRIPT]",
+                "[LIB]",
+                "[INPUT]",
+                "[OUTPUT]"
+            ]
+        },
         "mutool-page-arrange": {
             "path": "mutool",
             "required": false,

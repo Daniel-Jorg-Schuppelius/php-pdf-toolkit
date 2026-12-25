@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace Tests\Helper;
 
+use PDFToolkit\Enums\PdfToolNote;
 use PDFToolkit\Helper\{PDFPageHelper, PDFSecurityHelper};
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Contracts\BaseTestCase;
@@ -180,6 +181,17 @@ final class PDFPageRemovalTest extends BaseTestCase {
         $output = $this->dir . '/ohne-2.pdf';
         $this->assertSame(2, PDFPageHelper::arrange($source, $output, [['page' => 1], ['page' => 3]]));
         $this->assertStringContainsString(PagesProbe::SECRET, PdfProbe::pageText($output, 2));
+    }
+
+    /** Namen nur aus Ziffern: Das Bild der verbliebenen Seite darf nicht mit weggeräumt werden */
+    public function test_shared_images_named_with_digits_survive(): void {
+        $source = PagesProbe::digitNames($this->dir . '/ziffern.pdf');
+        $output = $this->dir . '/ohne-2.pdf';
+        $this->assertSame(1, PDFPageHelper::arrange($source, $output, [['page' => 1]], $notes));
+        $this->assertStringContainsString('Bild eins', PdfProbe::pageText($output, 1));
+        // Einzeln herausnehmen geht nicht: Entweder ist das andere Bild weg oder der Hinweis steht da
+        $this->assertContains($notes, [[], [PdfToolNote::SharedResources]]);
+        $this->assertSame($notes !== [], PagesProbe::carries($output, 'Bild zwei'));
     }
 
     public function test_a_failed_script_leaves_no_output(): void {
