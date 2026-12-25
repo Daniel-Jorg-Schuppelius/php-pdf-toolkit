@@ -34,7 +34,8 @@ function infoDictionary(create) {
     if (!isMissing(info)) return info;
     if (!create) return null;
     var dict = doc.addObject(doc.newDictionary());
-    trailer.put("Info", dict);
+    // Mit der ersten Aenderung legt MuPDF einen neuen Trailer an, "trailer" ist dann alt
+    doc.getTrailer().put("Info", dict);
     return dict;
 }
 
