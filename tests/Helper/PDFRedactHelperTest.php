@@ -174,6 +174,29 @@ final class PDFRedactHelperTest extends BaseTestCase {
         $this->assertFileDoesNotExist($output);
     }
 
+    /**
+     * MuPDF 1.17 und 1.19 lassen Text in Formen mit /Matrix stehen und decken
+     * ihn nur zu. Ohne Suchbegriff sah das wie eine gelungene Schwärzung aus.
+     */
+    public function test_text_in_a_shifted_form_does_not_survive_under_the_box(): void {
+        $font = '/Resources << /Font << /F1 3 0 R >> >>';
+        $source = PagesProbe::write($this->workDir . '/form.pdf', [
+            1 => '<< /Type /Catalog /Pages 2 0 R >>',
+            2 => '<< /Type /Pages /Kids [5 0 R] /Count 1 /MediaBox [0 0 400 400] >>',
+            3 => '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+            4 => PagesProbe::stream("/Type /XObject /Subtype /Form /BBox [0 0 100 20] /Matrix [1 0 0 1 150 180] $font", 'BT /F1 12 Tf 2 5 Td (Geheimwort) Tj ET'),
+            5 => '<< /Type /Page /Parent 2 0 R /Contents 6 0 R /Resources << /Font << /F1 3 0 R >> /XObject << /X 4 0 R >> >> >>',
+            6 => PagesProbe::stream('', 'BT /F1 12 Tf 40 360 Td (Offen) Tj ET q /X Do Q'),
+        ]);
+        $rects = PDFRedactHelper::findText($source, ['Geheimwort']);
+        $this->assertCount(1, $rects[1] ?? []);
+
+        $output = $this->workDir . '/form-geschwaerzt.pdf';
+        $this->assertSame(1, PDFRedactHelper::redact($source, $output, $rects));
+        $this->assertSame('Offen', PdfProbe::pageText($output, 1));
+        $this->assertSame([], PDFRedactHelper::findRemnants($output, ['Geheimwort']));
+    }
+
     public function test_probe_pdf_has_two_words_in_one_tj_array_and_the_engine_clears_both(): void {
         $this->assertFileExists(PDFRedactHelper::probePath());
         $this->assertSame('LINKS RECHTS', PdfProbe::pageText(PDFRedactHelper::probePath(), 1));
