@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace Tests\Helper;
 
+use PDFToolkit\Enums\PdfToolNote;
 use PDFToolkit\Helper\PDFPageHelper;
 use Tests\Contracts\BaseTestCase;
 
@@ -213,6 +214,34 @@ final class PDFPageHelperTest extends BaseTestCase {
             $this->assertStringContainsString('Blass', PdfProbe::pageText($twice, $page));
             $this->assertStringContainsString('Kräftig', PdfProbe::pageText($twice, $page));
         }
+    }
+
+    /** "Łódź" ergab still "?ód?" (Nachscan 25.12.2026 N6-13) */
+    public function test_characters_the_stamp_font_lacks_are_reported(): void {
+        $output = $this->workDir . '/zeichen.pdf';
+        $western = 'Übergröße “Çà et là” – 5 € … Œuvre Šárka';
+
+        $this->assertSame(['Ł', 'ź', 'ı', "\u{1F600}"], PDFPageHelper::unsupportedStampCharacters("Łódź ı Łatka \u{1F600} $western"));
+        $this->assertSame(3, PDFPageHelper::stamp($this->source, $output, PDFPageHelper::STAMP_WATERMARK, 'Łódź', ['angle' => 0], $notes));
+        $this->assertSame([PdfToolNote::CharactersReplaced], $notes);
+        $this->assertStringContainsString('?ód?', PdfProbe::pageText($output, 1));
+
+        $this->assertSame([], PDFPageHelper::unsupportedStampCharacters($western));
+        $this->assertSame(3, PDFPageHelper::stamp($this->source, $output, PDFPageHelper::STAMP_WATERMARK, $western, ['angle' => 0, 'size' => 14], $notes));
+        $this->assertSame([], $notes);
+        $this->assertStringContainsString($western, PdfProbe::pageText($output, 1));
+    }
+
+    public function test_decomposed_umlauts_are_stamped_as_one_character(): void {
+        if (!class_exists(\Normalizer::class)) {
+            $this->markTestSkipped('ext-intl nicht verfügbar');
+        }
+        $output = $this->workDir . '/zerlegt.pdf';
+
+        $this->assertSame([], PDFPageHelper::unsupportedStampCharacters("Pru\u{308}fung"));
+        $this->assertSame(3, PDFPageHelper::stamp($this->source, $output, PDFPageHelper::STAMP_NUMBER, "Pru\u{308}fung {n}", [], $notes));
+        $this->assertSame([], $notes);
+        $this->assertStringContainsString('Prüfung 2', PdfProbe::pageText($output, 2));
     }
 
     public function test_a_stamp_keeps_resources_with_digit_names(): void {

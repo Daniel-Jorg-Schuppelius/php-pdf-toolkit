@@ -216,6 +216,31 @@ final class PDFPageHelper {
     }
 
     /**
+     * Zeichen eines Stempeltexts, die auf der Seite als Fragezeichen erschienen:
+     * Die Stempelschrift kennt nur Westeuropa (Windows-1252). Für eine Rückfrage,
+     * bevor gestempelt wird.
+     *
+     * @return list<string> jedes Zeichen einmal, in der Reihenfolge des Texts
+     */
+    public static function unsupportedStampCharacters(string $text): array {
+        $missing = array_filter(mb_str_split(self::stampText($text), 1, 'UTF-8'), static function (string $character): bool {
+            $byte = mb_convert_encoding($character, 'Windows-1252', 'UTF-8');
+
+            return mb_convert_encoding($byte, 'UTF-8', 'Windows-1252') !== $character;
+        });
+
+        return array_values(array_unique($missing));
+    }
+
+    /** Eine Zeile; zerlegte Umlaute (macOS) als ein Zeichen, sonst fehlten der Schrift die Punkte */
+    private static function stampText(string $text): string {
+        $text = trim((string) preg_replace('/[\r\n]+/', ' ', $text));
+        $composed = class_exists(\Normalizer::class) ? \Normalizer::normalize($text, \Normalizer::FORM_C) : false;
+
+        return $composed === false ? $text : $composed;
+    }
+
+    /**
      * Stempelt Text über den Seiteninhalt: Seitenzahlen oder ein Wasserzeichen.
      * Der Text reist in einer Datei, nie auf der Befehlszeile.
      *
@@ -225,9 +250,13 @@ final class PDFPageHelper {
      *        position aus {@see STAMP_POSITIONS} (Vorgabe bottom-center bzw. center), size in Punkt (10 bzw. 48),
      *        marginMm (10), angle in Grad (0 bzw. 45), opacity 0-1 (1 bzw. 0.3), color rrggbb (000000 bzw. 808080),
      *        firstPage (1), start = Wert von {n} auf der ersten gestempelten Seite (1)
+     * @param list<PdfToolNote>|null $notes Hinweise, darunter {@see PdfToolNote::CharactersReplaced};
+     *        welche Zeichen das trifft, sagt vorab {@see unsupportedStampCharacters()}
+     * @param-out list<PdfToolNote> $notes
      * @return int|null Zahl der gestempelten Seiten, null bei Fehler
      */
-    public static function stamp(string $inputPath, string $outputPath, string $mode, string $text, array $options = []): ?int {
+    public static function stamp(string $inputPath, string $outputPath, string $mode, string $text, array $options = [], ?array &$notes = null): ?int {
+        $notes = [];
         if (!in_array($mode, self::STAMP_MODES, true)) {
             self::logError('Unbekannter Stempel-Modus', ['mode' => $mode]);
             return null;
@@ -242,7 +271,7 @@ final class PDFPageHelper {
         $firstPage = (int) ($options['firstPage'] ?? 1);
         $start = (int) ($options['start'] ?? 1);
 
-        $text = trim((string) preg_replace('/[\r\n]+/', ' ', $text));
+        $text = self::stampText($text);
         if ($text === '') {
             self::logError('Der Stempeltext ist leer');
             return null;
@@ -277,7 +306,7 @@ final class PDFPageHelper {
                 '[COLOR]' => $color,
                 '[FIRST-PAGE]' => (string) $firstPage,
                 '[START]' => (string) $start,
-            ]);
+            ], notes: $notes);
         } finally {
             Folder::delete($dir, true);
         }

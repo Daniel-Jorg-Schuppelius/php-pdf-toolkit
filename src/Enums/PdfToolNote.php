@@ -40,6 +40,9 @@ enum PdfToolNote: string {
     /** Inhalte ausgeblendeter Ebenen sind nicht mehr in der Datei */
     case HiddenLayersRemoved = 'hidden-layers-removed';
 
+    /** Der Stempeltext enthält Zeichen, die die Stempelschrift nicht kennt */
+    case CharactersReplaced = 'characters-replaced';
+
     public function description(): string {
         return match ($this) {
             self::SharedResources => 'Bilder und Formen entfernter Seiten können noch in der Datei stehen: Sie teilten sich ihre Ressourcen mit verbliebenen Seiten, und deren Inhalt war nicht auswertbar.',
@@ -49,6 +52,7 @@ enum PdfToolNote: string {
             self::AnnotationsFlattened => 'Ausgefüllte Formularfelder, Stempel und Kommentare stehen jetzt fest auf der Seite und lassen sich nicht mehr ändern.',
             self::AnnotationsLost => 'Formularfelder, Stempel oder Kommentare der Quelle ließen sich nicht übernehmen. Bitte mit dem Original vergleichen.',
             self::HiddenLayersRemoved => 'Ausgeblendete Ebenen der Quelle wurden nicht übernommen.',
+            self::CharactersReplaced => 'Einige Zeichen des Texts kennt die Stempelschrift nicht, auf der Seite steht dort ein Fragezeichen.',
         };
     }
 }
