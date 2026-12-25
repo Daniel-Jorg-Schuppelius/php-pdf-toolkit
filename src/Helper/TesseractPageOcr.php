@@ -31,9 +31,16 @@ final class TesseractPageOcr {
     use ErrorLog;
 
     /**
-     * @return array{pages: array<int, string>, error: ?string} Seitennummer (1-basiert) -> TSV; `error` nennt den Grund, wenn nichts entstand
+     * Alle Seiten oder keine: Scheitert das Rastern oder die Texterkennung auch
+     * nur einer Seite, bleibt `pages` leer und `error` nennt den Grund. Eine
+     * leere Seite ist kein Fehler, sie steht mit einer TSV ohne Wörter darin.
+     *
+     * @return array{pages: array<int, string>, error: ?string} Seitennummer (1-basiert) -> TSV
      */
     public static function tsvPerPage(string $pdfPath, string $language, int $dpi, int $psm): array {
+        if (!TesseractDataHelper::isReadableLanguage($language)) {
+            return ['pages' => [], 'error' => "OCR-Sprache weder unterstützt noch installiert ({$language}) für: {$pdfPath}"];
+        }
         // Sprachcode -> Modell (tesseract_models), idempotent fuer Aufrufer, die schon aufgeloest haben
         $language = TesseractDataHelper::resolveModels($language);
         $settings = TesseractReader::ocrSettings();
@@ -65,22 +72,20 @@ final class TesseractPageOcr {
             $out = [];
             $rc = 0;
             Shell::executeShellCommand($renderCmd, $out, $rc, timeout: ToolTimeout::forRendering($pdfPath));
-            if ($rc === Shell::EXIT_TIMEOUT) {
-                // Abgebrochen: die gerenderten Seiten sind unvollständig - kein Teilergebnis
-                return ['pages' => [], 'error' => "pdftoppm abgebrochen (Zeitgrenze) für: {$pdfPath}"];
+            if ($rc !== 0) {
+                // Abgebrochen oder gescheitert: die gerenderten Seiten sind unvollständig - kein Teilergebnis
+                return ['pages' => [], 'error' => 'pdftoppm ' . self::exitReason($rc) . " für: {$pdfPath}"];
             }
-            $pages = glob("$tempDir/page-*.png") ?: [];
-            if ($pages === []) {
-                return ['pages' => [], 'error' => "Keine Seiten gerendert für: {$pdfPath}"];
+            $pages = self::renderedPages($pdfPath, $tempDir);
+            if ($pages === null) {
+                return ['pages' => [], 'error' => "Nicht alle Seiten gerendert für: {$pdfPath}"];
             }
-            natsort($pages);
-            $pages = array_values($pages);
             // Gleiche Vorverarbeitung und Erkennungsparameter wie der Textpfad (TesseractReader).
             if ($settings['preprocess'] && !TesseractReader::deskewPageImages($config, $pages, $settings['denoise'])) {
-                return ['pages' => [], 'error' => "Deskew abgebrochen (Zeitgrenze) für: {$pdfPath}"];
+                return ['pages' => [], 'error' => "Deskew abgebrochen für: {$pdfPath}"];
             }
             $recognitionArgs = TesseractReader::recognitionArgs($settings['noDict'], $settings['whitelist']);
-            $tessData = TesseractDataHelper::getUsableDataPath($language);
+            $tessData = TesseractDataHelper::dataPathFor($language);
             // Ein Tesseract-Prozess je Seite, mehrere gleichzeitig: die Seiten sind
             // voneinander unabhängig, jeder Prozess läuft einthreadig.
             $commands = [];
@@ -94,31 +99,57 @@ final class TesseractPageOcr {
                     '[PSM]' => (string) $psm,
                 ], [...$recognitionArgs, '-c', 'tessedit_create_tsv=1']);
                 if ($tessCmd === null) {
-                    continue;
+                    return ['pages' => [], 'error' => "Kein tesseract-Kommando erzeugbar für: {$pdfPath}"];
                 }
-                if (!empty($tessData) && Folder::exists($tessData)) {
+                if ($tessData !== null) {
                     $tessCmd = 'TESSDATA_PREFIX=' . escapeshellarg($tessData) . ' ' . $tessCmd;
                 }
                 $commands[$png] = TesseractReader::OMP_SINGLE_THREAD . ' ' . $tessCmd . ' 2>/dev/null';
             }
             $exitCodes = ParallelShell::run($commands, null, ToolTimeout::PAGE);
-            if (in_array(Shell::EXIT_TIMEOUT, $exitCodes, true)) {
-                // Eine abgebrochene Seite fehlte sonst still
-                return ['pages' => [], 'error' => "Tesseract abgebrochen (Zeitgrenze) für: {$pdfPath}"];
-            }
             // Einlesen in Seitenreihenfolge – die Prozesse enden in beliebiger Folge.
             $result = [];
-            foreach ($pages as $index => $png) {
+            foreach ($pages as $page => $png) {
+                $rc = $exitCodes[$png] ?? -1;
                 $tsvFile = $png . '_ocr.tsv';
-                if (!isset($commands[$png]) || !File::exists($tsvFile)) {
-                    continue;
+                if ($rc !== 0 || !File::exists($tsvFile)) {
+                    // Eine gescheiterte Seite fehlte sonst still
+                    return ['pages' => [], 'error' => "Tesseract auf Seite {$page} " . self::exitReason($rc) . " für: {$pdfPath}"];
                 }
-                $result[$index + 1] = File::read($tsvFile);
+                $result[$page] = File::read($tsvFile);
             }
 
             return ['pages' => $result, 'error' => null];
         } finally {
             Folder::delete($tempDir, true);
         }
+    }
+
+    /**
+     * Seitenbilder eines pdftoppm-Laufs über das ganze Dokument ("page-07.png")
+     * unter ihrer Seitennummer; null, wenn weniger entstanden, als die PDF Seiten hat.
+     *
+     * @internal
+     * @return non-empty-array<int, string>|null
+     */
+    public static function renderedPages(string $pdfPath, string $directory): ?array {
+        $pages = [];
+        foreach (glob($directory . '/page-*.png') ?: [] as $png) {
+            if (preg_match('/-(\d+)\.png$/', $png, $m) === 1) {
+                $pages[(int) $m[1]] = $png;
+            }
+        }
+        ksort($pages);
+
+        return $pages !== [] && count($pages) >= PDFHelper::getPageCount($pdfPath) ? $pages : null;
+    }
+
+    /** @internal Exit-Code eines Werkzeuglaufs für die Meldung */
+    public static function exitReason(int $exitCode): string {
+        return match ($exitCode) {
+            Shell::EXIT_TIMEOUT => 'abgebrochen (Zeitgrenze)',
+            0 => 'ohne Ausgabe',
+            default => "gescheitert (Exit {$exitCode})",
+        };
     }
 }

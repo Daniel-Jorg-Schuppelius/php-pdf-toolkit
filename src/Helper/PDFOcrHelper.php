@@ -12,7 +12,7 @@ declare(strict_types=1);
 
 namespace PDFToolkit\Helper;
 
-use CommonToolkit\Helper\FileSystem\{File, Folder};
+use CommonToolkit\Helper\FileSystem\File;
 use CommonToolkit\Helper\Shell;
 use ERRORToolkit\Traits\ErrorLog;
 use InvalidArgumentException;
@@ -119,7 +119,7 @@ final class PDFOcrHelper {
         // ocrmypdf verteilt die Seiten selbst.
         [$threadVariable, $threadValue] = explode('=', TesseractReader::OMP_SINGLE_THREAD, 2);
         $environment = [$threadVariable => $threadValue];
-        $dataPath = self::dataPath($language);
+        $dataPath = TesseractDataHelper::dataPathFor($language);
         if ($dataPath !== null) {
             $environment = ['TESSDATA_PREFIX' => $dataPath] + $environment;
         }
@@ -185,27 +185,5 @@ final class PDFOcrHelper {
         }
 
         return implode(',', $ranges);
-    }
-
-    /**
-     * TESSDATA_PREFIX für die Sprachen: ein konfiguriertes Verzeichnis
-     * (`tesseract_data_path`) samt configs/, sonst das nachgeladene des Pakets;
-     * null = System-tessdata.
-     */
-    private static function dataPath(string $language): ?string {
-        $usable = TesseractDataHelper::getUsableDataPath($language);
-        if ($usable !== null && Folder::exists($usable)) {
-            return $usable;
-        }
-
-        // Konfiguriertes Verzeichnis wird auch unvollstaendig TESSDATA_PREFIX (wie bisher)
-        $configured = TesseractDataHelper::configuredDataPath();
-        if ($configured !== null && Folder::exists($configured)) {
-            TesseractDataHelper::ensureConfigs($configured);
-
-            return $configured;
-        }
-
-        return null;
     }
 }

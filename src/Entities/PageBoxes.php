@@ -29,12 +29,16 @@ final readonly class PageBoxes {
      * @param PageSize $mediaBox Breite und Höhe der MediaBox in Points
      * @param PageSize $cropBox Breite und Höhe der CropBox in Points (poppler beschneidet sie auf die MediaBox)
      * @param int $rotation Anzeigedrehung aus /Rotate (0, 90, 180, 270)
+     * @param float $cropLeftPt Abstand der CropBox vom linken Rand der MediaBox in der Anzeige (Drehung angewandt)
+     * @param float $cropTopPt Abstand der CropBox vom oberen Rand der MediaBox in der Anzeige (Drehung angewandt)
      */
     public function __construct(
         public int $pageNumber,
         public PageSize $mediaBox,
         public PageSize $cropBox,
         public int $rotation = 0,
+        public float $cropLeftPt = 0.0,
+        public float $cropTopPt = 0.0,
     ) {}
 
     /**

@@ -518,10 +518,7 @@ final class PDFTextProvider {
      * @param array<string, mixed> $options Zusätzliche Optionen (z.B. 'language' für OCR-Reader)
      */
     public function textByReader(PDFReaderType $reader, bool $exclusive = false, array $options = []): ?string {
-        $key = 'reader:' . $reader->value . ($exclusive ? ':exclusive' : '');
-        if (isset($options['language'])) {
-            $key .= ':lang=' . $options['language'];
-        }
+        $key = implode(':', ['reader', $reader->value, ...($exclusive ? ['exclusive'] : []), ...self::optionParts($options)]);
 
         // Ein leeres Ergebnis liest der Provider sonst erneut; im Mitschnitt
         // ist es eine Lesung wie jede andere.
@@ -771,7 +768,24 @@ final class PDFTextProvider {
      * @param array<string, mixed> $options
      */
     private function buildCacheKey(array $options): string {
-        $parts = ['doc'];
+        $parts = ['doc', ...self::optionParts($options)];
+        if (isset($options['preferredReader']) && $options['preferredReader'] instanceof PDFReaderType) {
+            $parts[] = 'reader=' . $options['preferredReader']->value;
+        }
+
+        return implode(':', $parts);
+    }
+
+    /**
+     * Schlüsselteile der gesetzten Optionen, die den Text bestimmen. Ohne die
+     * Option fehlt der Teil: mitgeschnittene Lesungen ({@see fromReadings()})
+     * behalten ihre Schlüssel.
+     *
+     * @param array<string, mixed> $options
+     * @return list<string>
+     */
+    private static function optionParts(array $options): array {
+        $parts = [];
 
         if (!empty($options['forceOcr'])) {
             $parts[] = 'ocr';
@@ -794,10 +808,15 @@ final class PDFTextProvider {
         if (isset($options['language'])) {
             $parts[] = 'lang=' . $options['language'];
         }
-        if (isset($options['preferredReader']) && $options['preferredReader'] instanceof PDFReaderType) {
-            $parts[] = 'reader=' . $options['preferredReader']->value;
+        foreach (['psm', 'dpi'] as $name) {
+            if (isset($options[$name]) && is_scalar($options[$name])) {
+                $parts[] = $name . '=' . $options[$name];
+            }
+        }
+        if (isset($options['auto_select_language'])) {
+            $parts[] = 'autolang=' . ($options['auto_select_language'] ? '1' : '0');
         }
 
-        return implode(':', $parts);
+        return $parts;
     }
 }

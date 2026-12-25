@@ -19,7 +19,7 @@ use InvalidArgumentException;
 use PDFToolkit\Config\Config;
 use PDFToolkit\Contracts\PDFReaderInterface;
 use PDFToolkit\Enums\PDFReaderType;
-use PDFToolkit\Helper\{OcrCache, PDFHelper, ParallelShell, RasterLimit, TempPath, TesseractDataHelper, TextQualityAnalyzer, ToolTimeout};
+use PDFToolkit\Helper\{OcrCache, PDFHelper, ParallelShell, RasterLimit, TempPath, TesseractDataHelper, TesseractPageOcr, TextQualityAnalyzer, ToolTimeout};
 use Throwable;
 
 /**
@@ -63,7 +63,8 @@ final class TesseractReader implements PDFReaderInterface {
     private ?bool $available = null;
     private Config $config;
     private string $defaultLanguage;
-    private string $tessDataPath;
+    /** @var array<string, ?string> TESSDATA_PREFIX je Sprachangabe ({@see TesseractDataHelper::dataPathFor()}) */
+    private array $tessDataPaths = [];
     private int $defaultPsm;
     private int $defaultDpi;
     /**
@@ -102,7 +103,6 @@ final class TesseractReader implements PDFReaderInterface {
         $this->config = Config::getInstance();
 
         $this->defaultLanguage = $this->config->getConfig('PDFSettings', 'tesseract_lang') ?? 'deu+eng';
-        $this->tessDataPath = '';
         $this->defaultPsm = (int) ($this->config->getConfig('PDFSettings', 'tesseract_psm') ?? 3);
         $this->defaultDpi = (int) ($this->config->getConfig('PDFSettings', 'pdftoppm_dpi') ?? 300);
         $this->autoSelectBestLanguage = (bool) ($this->config->getConfig('PDFSettings', 'tesseract_auto_select_language') ?? false);
@@ -110,20 +110,6 @@ final class TesseractReader implements PDFReaderInterface {
         $this->preprocessImages = (bool) ($this->config->getConfig('PDFSettings', 'tesseract_preprocess') ?? true);
         $this->denoise = (bool) ($this->config->getConfig('PDFSettings', 'tesseract_denoise') ?? false);
         $this->charWhitelist = trim((string) ($this->config->getConfig('PDFSettings', 'tesseract_char_whitelist') ?? ''));
-
-        // Datenverzeichnis: das konfigurierte (tesseract_data_path, dorthin wird bei
-        // Bedarf bereitgestellt) oder das des Pakets, sofern die Sprachen dort liegen
-        $language = TesseractDataHelper::resolveModels($this->defaultLanguage);
-        $usablePath = TesseractDataHelper::getUsableDataPath($language);
-        $configured = TesseractDataHelper::configuredDataPath();
-        if ($usablePath !== null) {
-            $this->tessDataPath = $usablePath;
-        } elseif ($configured !== null && Folder::exists($configured)) {
-            // Konfiguriertes Verzeichnis wird auch unvollstaendig TESSDATA_PREFIX (wie
-            // bisher): configs/ muss dort liegen, sonst schreibt Tesseract kein PDF/hOCR
-            TesseractDataHelper::ensureConfigs($configured);
-            $this->tessDataPath = $configured;
-        }
     }
 
     public static function getType(): PDFReaderType {
@@ -459,7 +445,8 @@ final class TesseractReader implements PDFReaderInterface {
      * den Text- und den zeilenausgerichteten OCR-Pfad.
      *
      * @param string[] $pages
-     * @return bool false, wenn ein mogrify-Lauf die Zeitgrenze überschritt: das
+     * @return bool false, wenn ein mogrify-Lauf die Zeitgrenze überschritt oder
+     *              durch ein Signal endete (Exit über 128, z. B. Speichermangel): das
      *              Bild wurde dann womöglich nur halb geschrieben und taugt nicht
      *              mehr für die OCR. Fehlt mogrify oder scheitert es sonst, bleibt
      *              das Original und das Ergebnis ist true.
@@ -481,8 +468,8 @@ final class TesseractReader implements PDFReaderInterface {
         // Seiten sind unabhängig voneinander – nebenläufig verarbeiten.
         $usable = true;
         foreach (ParallelShell::run($commands, null, ToolTimeout::PAGE) as $page => $returnCode) {
-            if ($returnCode === Shell::EXIT_TIMEOUT) {
-                self::logWarning("$configKey abgebrochen (Zeitgrenze) für: $page");
+            if ($returnCode === Shell::EXIT_TIMEOUT || $returnCode > 128) {
+                self::logWarning("$configKey abgebrochen (Code $returnCode) für: $page");
                 $usable = false;
             } elseif ($returnCode !== 0) {
                 self::logDebug("$configKey fehlgeschlagen (Code $returnCode) für: $page");
@@ -496,6 +483,10 @@ final class TesseractReader implements PDFReaderInterface {
      * Extrahiert Text mit spezifischen Tesseract-Einstellungen (Sprache, PSM, DPI).
      */
     private function extractTextWithSettings(string $pdfPath, string $language, int $psm, int $dpi): ?string {
+        if (!TesseractDataHelper::isReadableLanguage($language)) {
+            $this->logError("OCR-Sprache weder unterstützt noch installiert: $language");
+            return null;
+        }
         // Sprachcode -> Modell (tesseract_models): ab hier steht das Modell in
         // Kommando und Cache-Schluessel, ein Modellwechsel trifft keinen alten Text.
         $language = TesseractDataHelper::resolveModels($language);
@@ -558,14 +549,11 @@ final class TesseractReader implements PDFReaderInterface {
                 }
 
                 // 2. Alle Seiten mit Tesseract verarbeiten
-                $pages = glob("$tempDir/page-*.png");
-                if (empty($pages)) {
-                    $this->logDebug("No pages extracted from: $pdfPath");
+                $pages = TesseractPageOcr::renderedPages($pdfPath, $tempDir);
+                if ($pages === null) {
+                    $this->logWarning("Nicht alle Seiten gerendert, keine OCR: $pdfPath");
                     return null;
                 }
-
-                // Natürliche Sortierung für korrekte Seitenreihenfolge
-                natsort($pages);
             } else {
                 // Bild-Direktpfad: Tesseract liest JPG/PNG/TIFF selbst — nur eine
                 // Kopie ins Temp-Verzeichnis, weil der Deskew IN PLACE mutiert.
@@ -575,7 +563,7 @@ final class TesseractReader implements PDFReaderInterface {
                     $this->logError("Failed to copy image for OCR: $pdfPath");
                     return null;
                 }
-                $pages = [$target];
+                $pages = [1 => $target];
                 // Gerade Bilder nicht neu abtasten (IMAGE_DESKEW_MIN_ANGLE)
                 $deskew = $deskew && self::needsDeskew($this->config, $target);
             }
@@ -584,7 +572,7 @@ final class TesseractReader implements PDFReaderInterface {
             // robustere Erkennung bei schief eingescannten Kontoauszügen. Fehlertolerant
             // (fehlt mogrify/ImageMagick, wird mit dem Originalbild weitergemacht).
             if ($deskew && !$this->deskewPages($pages)) {
-                $this->logWarning("Deskew abgebrochen (Zeitgrenze), keine OCR mit halb geschriebenen Seiten: $pdfPath");
+                $this->logWarning("Deskew abgebrochen, keine OCR mit halb geschriebenen Seiten: $pdfPath");
                 return null;
             }
 
@@ -597,6 +585,7 @@ final class TesseractReader implements PDFReaderInterface {
             // Ein Prozess je Seite, mehrere gleichzeitig: die Seiten sind
             // voneinander unabhängig und jeder Prozess läuft einthreadig.
             $commands = [];
+            $dataPath = $this->tessDataPaths[$language] ??= TesseractDataHelper::dataPathFor($language);
             foreach ($pages as $pagePath) {
                 $command = $this->config->buildCommand('tesseract', [
                     '[INPUT]' => $pagePath,
@@ -605,12 +594,12 @@ final class TesseractReader implements PDFReaderInterface {
                     '[PSM]' => (string) $psm,
                 ], $extraArgs);
                 if ($command === null) {
-                    continue;
+                    $this->logDebug("tesseract nicht verfügbar für: $pdfPath");
+                    return null;
                 }
 
-                // TESSDATA_PREFIX setzen falls eigene Trainingsdaten vorhanden
-                if (!empty($this->tessDataPath) && Folder::exists($this->tessDataPath)) {
-                    $command = "TESSDATA_PREFIX=" . escapeshellarg($this->tessDataPath) . " " . $command;
+                if ($dataPath !== null) {
+                    $command = 'TESSDATA_PREFIX=' . escapeshellarg($dataPath) . ' ' . $command;
                 }
 
                 // stderr unterdrücken (OSD "Weak margin" Warnungen sind harmlos)
@@ -618,21 +607,17 @@ final class TesseractReader implements PDFReaderInterface {
             }
 
             $exitCodes = ParallelShell::run($commands, null, ToolTimeout::PAGE);
-            if (in_array(Shell::EXIT_TIMEOUT, $exitCodes, true)) {
-                // Eine abgebrochene Seite fehlte sonst still im Text - kein Teilergebnis
-                $this->logWarning("Tesseract abgebrochen (Zeitgrenze) für: $pdfPath");
-                return null;
-            }
 
             // Einlesen in Seitenreihenfolge – die Prozesse enden in beliebiger Folge.
             $allText = [];
-            foreach ($pages as $pagePath) {
-                if (($exitCodes[$pagePath] ?? -1) !== 0) {
-                    continue;
-                }
+            foreach ($pages as $page => $pagePath) {
+                $exitCode = $exitCodes[$pagePath] ?? -1;
                 $textFile = $pagePath . '_text.txt';
-                if (!File::exists($textFile)) {
-                    continue;
+                if ($exitCode !== 0 || !File::exists($textFile)) {
+                    // Eine gescheiterte Seite fehlte sonst still im Text (und einen Tag lang im
+                    // Cache) - kein Teilergebnis. Eine leere Seite endet mit 0 und leerer Datei.
+                    $this->logWarning("Tesseract auf Seite $page " . TesseractPageOcr::exitReason($exitCode) . ", kein Teilergebnis für: $pdfPath");
+                    return null;
                 }
                 $pageText = File::read($textFile);
                 if (trim($pageText) !== '') {

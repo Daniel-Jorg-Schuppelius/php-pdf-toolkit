@@ -476,4 +476,31 @@ final class PDFTextProviderTest extends BaseTestCase {
         $this->expectException(MissingReadingException::class);
         $replay->rowAlignedText();
     }
+
+    /** Lesungen, die sich nur in Seitensegmentierung, Auflösung oder Sprachwahl unterscheiden, sind verschiedene (T2-13). */
+    public function test_psm_und_sprachwahl_gehoeren_in_den_schluessel(): void {
+        $document = new PDFDocument(text: 'Standard', reader: PDFReaderType::Tesseract, isScanned: true, sourcePath: self::SAMPLE_PDF);
+        $provider = PDFTextProvider::fromReadings(self::SAMPLE_PDF, new PDFReadings(
+            texts: ['reader:tesseract:lang=deu' => 'Standard'],
+            documents: ['doc:ocr:lang=deu' => $document],
+        ));
+
+        // Ohne die Optionen bleiben die Schlüssel mitgeschnittener Lesungen
+        $this->assertSame('Standard', $provider->document(['forceOcr' => true, 'language' => 'deu'])->text);
+        $this->assertSame('Standard', $provider->textByReader(PDFReaderType::Tesseract, options: ['language' => 'deu']));
+
+        foreach ([['psm' => 6], ['dpi' => 400], ['auto_select_language' => true], ['auto_select_language' => false]] as $option) {
+            foreach ([
+                static fn (): PDFDocument => $provider->document(['forceOcr' => true, 'language' => 'deu'] + $option),
+                static fn (): ?string => $provider->textByReader(PDFReaderType::Tesseract, options: ['language' => 'deu'] + $option),
+            ] as $read) {
+                try {
+                    $read();
+                    $this->fail('Text einer anderen Lesung: ' . json_encode($option));
+                } catch (MissingReadingException $e) {
+                    $this->assertStringContainsString(array_key_first($option) === 'auto_select_language' ? 'autolang=' : array_key_first($option) . '=', $e->getMessage());
+                }
+            }
+        }
+    }
 }

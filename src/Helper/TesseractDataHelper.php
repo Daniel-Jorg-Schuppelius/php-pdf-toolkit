@@ -89,6 +89,9 @@ final class TesseractDataHelper {
     /** @var array<string, true> Sprachangaben, deren Fehlen schon gemeldet wurde */
     private static array $unavailableReported = [];
 
+    /** @var array<string, true> Sprachangaben, für die gemeldet wurde, dass kein Verzeichnis alle trägt */
+    private static array $incompleteReported = [];
+
     /** Vorrang vor der Konfiguration ({@see configure()}); null = Konfiguration gilt. */
     private static ?string $dataPathOverride = null;
     private static ?bool $downloadOverride = null;
@@ -144,6 +147,7 @@ final class TesseractDataHelper {
         self::$checksums = null;
         self::$downloader = null;
         self::$unavailableReported = [];
+        self::$incompleteReported = [];
         self::$missingModelsReported = [];
     }
 
@@ -232,20 +236,50 @@ final class TesseractDataHelper {
      * @return list<string>|null
      */
     public static function languageCodes(string $language, ?string $directory = null): ?array {
-        $codes = [];
-        foreach (explode('+', $language) as $code) {
-            $code = trim($code);
-            if ($code === '') {
-                continue;
-            }
-            if (!in_array($code, self::SUPPORTED_LANGUAGES, true) && !self::isLocalModel($code, $directory)) {
-                self::logError('Nicht unterstützte OCR-Sprache abgelehnt', ['language' => $language]);
-                return null;
-            }
-            $codes[] = $code;
+        $codes = self::splitCodes($language);
+        if (self::unsupportedCodes($codes, $directory) !== []) {
+            self::logError('Nicht unterstützte OCR-Sprache abgelehnt', ['language' => $language]);
+            return null;
         }
 
-        return array_values(array_unique($codes));
+        return $codes;
+    }
+
+    /** @return list<string> */
+    private static function splitCodes(string $language): array {
+        return array_values(array_unique(array_filter(array_map(trim(...), explode('+', $language)), static fn (string $code): bool => $code !== '')));
+    }
+
+    /**
+     * @param list<string> $codes
+     * @return list<string>
+     */
+    private static function unsupportedCodes(array $codes, ?string $directory = null): array {
+        return array_values(array_filter($codes, static fn (string $code): bool => !in_array($code, self::SUPPORTED_LANGUAGES, true) && !self::isLocalModel($code, $directory)));
+    }
+
+    /**
+     * Ob diese Angabe an `tesseract -l` gehen darf: jeder Code ist unterstützt,
+     * ein lokales Modell oder im System-tessdata installiert (z. B. `chi_sim`).
+     * Alles andere scheiterte erst im Lauf - oder zeigte als Pfad ("../x") auf
+     * eine Datei außerhalb der Datenverzeichnisse.
+     */
+    public static function isReadableLanguage(string $language): bool {
+        $codes = self::splitCodes($language);
+
+        return $codes !== [] && self::systemHasModels(self::unsupportedCodes($codes));
+    }
+
+    /** @param list<string> $codes */
+    private static function systemHasModels(array $codes): bool {
+        $system = $codes === [] ? null : self::systemDataPath();
+        foreach ($codes as $code) {
+            if ($system === null || preg_match(self::MODEL_NAME_PATTERN, $code) !== 1 || !File::exists($system . '/' . $code . '.traineddata')) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -285,8 +319,8 @@ final class TesseractDataHelper {
      * liefert der OCR-Cache nach einem Modellwechsel den alten Text.
      */
     public static function resolveModels(string $language, ?string $directory = null): string {
-        $codes = self::languageCodes($language, $directory);
-        if ($codes === null || $codes === []) {
+        $codes = self::splitCodes($language);
+        if ($codes === [] || self::unsupportedCodes($codes, $directory) !== []) {
             return $language;
         }
 
@@ -716,5 +750,44 @@ final class TesseractDataHelper {
         }
 
         return null;
+    }
+
+    /**
+     * TESSDATA_PREFIX für diese Sprachangabe: das Verzeichnis, das alle ihre
+     * Sprachen trägt - bereitgestellt ({@see getUsableDataPath()}) oder im System.
+     * Trägt keines alle, das der Vorgabesprache (`tesseract_lang`): Tesseract lässt
+     * eine fehlende Sprache aus und liest mit den übrigen. null = Tesseract
+     * entscheidet selbst.
+     */
+    public static function dataPathFor(string $language): ?string {
+        $codes = self::splitCodes($language);
+        $usable = self::unsupportedCodes($codes) === [] ? self::getUsableDataPath($language) : null;
+        if ($usable !== null) {
+            return $usable;
+        }
+        if ($codes !== [] && self::systemHasModels($codes)) {
+            return self::systemDataPath();
+        }
+
+        $path = self::defaultLanguagePath($language);
+        if (!isset(self::$incompleteReported[$language])) {
+            self::$incompleteReported[$language] = true;
+            self::logWarning('Kein Datenverzeichnis trägt alle Sprachen der OCR-Angabe', ['language' => $language, 'used' => $path]);
+        }
+
+        return $path;
+    }
+
+    /** Verzeichnis der Vorgabesprache, wenn für $language keines vollständig ist */
+    private static function defaultLanguagePath(string $language): ?string {
+        $default = self::resolveModels((string) (Config::getInstance()->getConfig('PDFSettings', 'tesseract_lang') ?? 'deu+eng'));
+        $usable = $default !== $language ? self::getUsableDataPath($default) : null;
+        if ($usable !== null) {
+            return $usable;
+        }
+        // Auch unvollständig: configs/ muss dort liegen, sonst schreibt Tesseract kein PDF/hOCR
+        $configured = self::configuredDataPath();
+
+        return $configured !== null && Folder::exists($configured) ? self::withConfigs($configured) : null;
     }
 }

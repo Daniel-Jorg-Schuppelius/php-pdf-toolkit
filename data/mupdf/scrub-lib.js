@@ -22,7 +22,8 @@
 
 // ------------------------------------------------------------ Suchbegriffe
 
-// Vergleichsform wie PDFRedactHelper::compact(): Kleinschreibung ohne Leerraum
+// Vergleichsform wie PDFRedactHelper::compact(): zerlegte Schreibweise (NFKD),
+// klein, ohne Leerraum
 var NEEDLES = [];
 
 // Platzhalter fuer eine Zeichenkette, die den Begriff trug
@@ -43,10 +44,134 @@ function isSpaceCode(c) {
         c === 0x202F || c === 0x205F || c === 0x2060 || c === 0x3000 || c === 0xFEFF;
 }
 
-// Zeichen je Bytewert, klein geschrieben; Leerraum ist die leere Zeichenkette
+// Zerlegung (Unicode NFKD, klein) der Zeichen, die sich mehrfach schreiben
+// lassen: "\u00fc" steht auch als "u" + "\u0308" (so schreibt macOS), eine
+// Ligatur als ihre Buchstaben. MuJS kennt kein String.normalize und vor 1.21
+// nicht jede Kleinschreibung (S und T mit Komma). Je Eintrag das Zeichen und
+// dahinter seine Zerlegung, erzeugt aus PDFRedactHelper::compact() fuer
+// U+00A0-058F, U+1E00-218F und die Ligaturen (PDFRedactHelperTest vergleicht
+// beide Seiten). U+25CC vertritt den Traeger eines freistehenden Akzents,
+// damit "\u00b4" nicht am Buchstaben davor haengt. Zeichen anderer Schriften
+// bleiben, wie sie sind - die Begriffe kommen deshalb zusammengesetzt (NFC).
+var FOLD_TABLE =
+    "\u00a8\u25cc\u0308 \u00aaa \u00af\u25cc\u0304 \u00b22 \u00b33 \u00b4\u25cc\u0301 \u00b5\u03bc \u00b8\u25cc\u0327 \u00b91 \u00bao " +
+    "\u00bc1\u20444 \u00bd1\u20442 \u00be3\u20444 \u00e0a\u0300 \u00e1a\u0301 \u00e2a\u0302 \u00e3a\u0303 \u00e4a\u0308 \u00e5a\u030a " +
+    "\u00e7c\u0327 \u00e8e\u0300 \u00e9e\u0301 \u00eae\u0302 \u00ebe\u0308 \u00eci\u0300 \u00edi\u0301 \u00eei\u0302 \u00efi\u0308 " +
+    "\u00f1n\u0303 \u00f2o\u0300 \u00f3o\u0301 \u00f4o\u0302 \u00f5o\u0303 \u00f6o\u0308 \u00f9u\u0300 \u00fau\u0301 \u00fbu\u0302 " +
+    "\u00fcu\u0308 \u00fdy\u0301 \u00ffy\u0308 \u0101a\u0304 \u0103a\u0306 \u0105a\u0328 \u0107c\u0301 \u0109c\u0302 \u010bc\u0307 " +
+    "\u010dc\u030c \u010fd\u030c \u0113e\u0304 \u0115e\u0306 \u0117e\u0307 \u0119e\u0328 \u011be\u030c \u011dg\u0302 \u011fg\u0306 " +
+    "\u0121g\u0307 \u0123g\u0327 \u0125h\u0302 \u0129i\u0303 \u012bi\u0304 \u012di\u0306 \u012fi\u0328 \u0130i\u0307 \u0133ij " +
+    "\u0135j\u0302 \u0137k\u0327 \u013al\u0301 \u013cl\u0327 \u013el\u030c \u0140l\u00b7 \u0144n\u0301 \u0146n\u0327 \u0148n\u030c " +
+    "\u0149\u02bcn \u014do\u0304 \u014fo\u0306 \u0151o\u030b \u0155r\u0301 \u0157r\u0327 \u0159r\u030c \u015bs\u0301 \u015ds\u0302 " +
+    "\u015fs\u0327 \u0161s\u030c \u0163t\u0327 \u0165t\u030c \u0169u\u0303 \u016bu\u0304 \u016du\u0306 \u016fu\u030a \u0171u\u030b " +
+    "\u0173u\u0328 \u0175w\u0302 \u0177y\u0302 \u017az\u0301 \u017cz\u0307 \u017ez\u030c \u017fs \u018e\u01dd \u019f\u0275 \u01a1o\u031b " +
+    "\u01a6\u0280 \u01b0u\u031b \u01c6dz\u030c \u01c9lj \u01ccnj \u01cea\u030c \u01d0i\u030c \u01d2o\u030c \u01d4u\u030c " +
+    "\u01d6u\u0308\u0304 \u01d8u\u0308\u0301 \u01dau\u0308\u030c \u01dcu\u0308\u0300 \u01dfa\u0308\u0304 \u01e1a\u0307\u0304 " +
+    "\u01e3\u00e6\u0304 \u01e7g\u030c \u01e9k\u030c \u01ebo\u0328 \u01edo\u0328\u0304 \u01ef\u0292\u030c \u01f0j\u030c \u01f3dz " +
+    "\u01f5g\u0301 \u01f6\u0195 \u01f7\u01bf \u01f8n\u0300 \u01f9n\u0300 \u01fba\u030a\u0301 \u01fd\u00e6\u0301 \u01ff\u00f8\u0301 " +
+    "\u0201a\u030f \u0203a\u0311 \u0205e\u030f \u0207e\u0311 \u0209i\u030f \u020bi\u0311 \u020do\u030f \u020fo\u0311 \u0211r\u030f " +
+    "\u0213r\u0311 \u0215u\u030f \u0217u\u0311 \u0218s\u0326 \u0219s\u0326 \u021at\u0326 \u021bt\u0326 \u021c\u021d \u021eh\u030c " +
+    "\u021fh\u030c \u0220\u019e \u0222\u0223 \u0224\u0225 \u0226a\u0307 \u0227a\u0307 \u0228e\u0327 \u0229e\u0327 \u022ao\u0308\u0304 " +
+    "\u022bo\u0308\u0304 \u022co\u0303\u0304 \u022do\u0303\u0304 \u022eo\u0307 \u022fo\u0307 \u0230o\u0307\u0304 \u0231o\u0307\u0304 " +
+    "\u0232y\u0304 \u0233y\u0304 \u023a\u2c65 \u023b\u023c \u023d\u019a \u023e\u2c66 \u0241\u0242 \u0243\u0180 \u0244\u0289 \u0245\u028c " +
+    "\u0246\u0247 \u0248\u0249 \u024a\u024b \u024c\u024d \u024e\u024f \u02b0h \u02b1\u0266 \u02b2j \u02b3r \u02b4\u0279 \u02b5\u027b " +
+    "\u02b6\u0281 \u02b7w \u02b8y \u02d8\u25cc\u0306 \u02d9\u25cc\u0307 \u02da\u25cc\u030a \u02db\u25cc\u0328 \u02dc\u25cc\u0303 " +
+    "\u02dd\u25cc\u030b \u02e0\u0263 \u02e1l \u02e2s \u02e3x \u02e4\u0295 \u0340\u0300 \u0341\u0301 \u0343\u0313 \u0344\u0308\u0301 " +
+    "\u0370\u0371 \u0372\u0373 \u0374\u02b9 \u0376\u0377 \u037a\u25cc\u0345 \u037e; \u037f\u03f3 \u0384\u25cc\u0301 " +
+    "\u0385\u25cc\u0308\u0301 \u0387\u00b7 \u0390\u03b9\u0308\u0301 \u03ac\u03b1\u0301 \u03ad\u03b5\u0301 \u03ae\u03b7\u0301 " +
+    "\u03af\u03b9\u0301 \u03b0\u03c5\u0308\u0301 \u03c2\u03c3 \u03ca\u03b9\u0308 \u03cb\u03c5\u0308 \u03cc\u03bf\u0301 " +
+    "\u03cd\u03c5\u0301 \u03ce\u03c9\u0301 \u03cf\u03d7 \u03d0\u03b2 \u03d1\u03b8 \u03d2\u03c5 \u03d3\u03c5\u0301 \u03d4\u03c5\u0308 " +
+    "\u03d5\u03c6 \u03d6\u03c0 \u03d8\u03d9 \u03da\u03db \u03dc\u03dd \u03de\u03df \u03e0\u03e1 \u03f0\u03ba \u03f1\u03c1 \u03f2\u03c3 " +
+    "\u03f4\u03b8 \u03f5\u03b5 \u03f7\u03f8 \u03f9\u03c3 \u03fa\u03fb \u03fd\u037b \u03fe\u037c \u03ff\u037d \u0400\u0435\u0300 " +
+    "\u040d\u0438\u0300 \u0439\u0438\u0306 \u0450\u0435\u0300 \u0451\u0435\u0308 \u0453\u0433\u0301 \u0457\u0456\u0308 " +
+    "\u045c\u043a\u0301 \u045d\u0438\u0300 \u045e\u0443\u0306 \u0477\u0475\u030f \u048a\u048b \u048c\u048d \u048e\u048f \u04c0\u04cf " +
+    "\u04c2\u0436\u0306 \u04c5\u04c6 \u04c9\u04ca \u04cd\u04ce \u04d1\u0430\u0306 \u04d3\u0430\u0308 \u04d7\u0435\u0306 " +
+    "\u04db\u04d9\u0308 \u04dd\u0436\u0308 \u04df\u0437\u0308 \u04e3\u0438\u0304 \u04e5\u0438\u0308 \u04e7\u043e\u0308 " +
+    "\u04eb\u04e9\u0308 \u04ec\u044d\u0308 \u04ed\u044d\u0308 \u04ef\u0443\u0304 \u04f1\u0443\u0308 \u04f3\u0443\u030b " +
+    "\u04f5\u0447\u0308 \u04f6\u04f7 \u04f9\u044b\u0308 \u04fa\u04fb \u04fc\u04fd \u04fe\u04ff \u0500\u0501 \u0502\u0503 \u0504\u0505 " +
+    "\u0506\u0507 \u0508\u0509 \u050a\u050b \u050c\u050d \u050e\u050f \u0510\u0511 \u0512\u0513 \u0514\u0515 \u0516\u0517 \u0518\u0519 " +
+    "\u051a\u051b \u051c\u051d \u051e\u051f \u0520\u0521 \u0522\u0523 \u0524\u0525 \u0526\u0527 \u0528\u0529 \u052a\u052b \u052c\u052d " +
+    "\u052e\u052f \u0587\u0565\u0582 \u1e01a\u0325 \u1e03b\u0307 \u1e05b\u0323 \u1e07b\u0331 \u1e09c\u0327\u0301 \u1e0bd\u0307 " +
+    "\u1e0dd\u0323 \u1e0fd\u0331 \u1e11d\u0327 \u1e13d\u032d \u1e15e\u0304\u0300 \u1e17e\u0304\u0301 \u1e19e\u032d \u1e1be\u0330 " +
+    "\u1e1de\u0327\u0306 \u1e1ff\u0307 \u1e21g\u0304 \u1e23h\u0307 \u1e25h\u0323 \u1e27h\u0308 \u1e29h\u0327 \u1e2bh\u032e \u1e2di\u0330 " +
+    "\u1e2fi\u0308\u0301 \u1e31k\u0301 \u1e33k\u0323 \u1e35k\u0331 \u1e37l\u0323 \u1e39l\u0323\u0304 \u1e3bl\u0331 \u1e3dl\u032d " +
+    "\u1e3fm\u0301 \u1e41m\u0307 \u1e43m\u0323 \u1e45n\u0307 \u1e47n\u0323 \u1e49n\u0331 \u1e4bn\u032d \u1e4do\u0303\u0301 " +
+    "\u1e4fo\u0303\u0308 \u1e51o\u0304\u0300 \u1e53o\u0304\u0301 \u1e55p\u0301 \u1e57p\u0307 \u1e59r\u0307 \u1e5br\u0323 " +
+    "\u1e5dr\u0323\u0304 \u1e5fr\u0331 \u1e61s\u0307 \u1e63s\u0323 \u1e65s\u0301\u0307 \u1e67s\u030c\u0307 \u1e69s\u0323\u0307 " +
+    "\u1e6bt\u0307 \u1e6dt\u0323 \u1e6ft\u0331 \u1e71t\u032d \u1e73u\u0324 \u1e75u\u0330 \u1e77u\u032d \u1e79u\u0303\u0301 " +
+    "\u1e7bu\u0304\u0308 \u1e7dv\u0303 \u1e7fv\u0323 \u1e81w\u0300 \u1e83w\u0301 \u1e85w\u0308 \u1e87w\u0307 \u1e89w\u0323 \u1e8bx\u0307 " +
+    "\u1e8dx\u0308 \u1e8fy\u0307 \u1e91z\u0302 \u1e93z\u0323 \u1e95z\u0331 \u1e96h\u0331 \u1e97t\u0308 \u1e98w\u030a \u1e99y\u030a " +
+    "\u1e9aa\u02be \u1e9bs\u0307 \u1e9e\u00df \u1ea1a\u0323 \u1ea3a\u0309 \u1ea5a\u0302\u0301 \u1ea7a\u0302\u0300 \u1ea9a\u0302\u0309 " +
+    "\u1eaba\u0302\u0303 \u1eada\u0323\u0302 \u1eafa\u0306\u0301 \u1eb1a\u0306\u0300 \u1eb3a\u0306\u0309 \u1eb5a\u0306\u0303 " +
+    "\u1eb7a\u0323\u0306 \u1eb9e\u0323 \u1ebbe\u0309 \u1ebde\u0303 \u1ebfe\u0302\u0301 \u1ec1e\u0302\u0300 \u1ec3e\u0302\u0309 " +
+    "\u1ec5e\u0302\u0303 \u1ec7e\u0323\u0302 \u1ec9i\u0309 \u1ecbi\u0323 \u1ecdo\u0323 \u1ecfo\u0309 \u1ed1o\u0302\u0301 " +
+    "\u1ed3o\u0302\u0300 \u1ed5o\u0302\u0309 \u1ed7o\u0302\u0303 \u1ed9o\u0323\u0302 \u1edbo\u031b\u0301 \u1eddo\u031b\u0300 " +
+    "\u1edfo\u031b\u0309 \u1ee1o\u031b\u0303 \u1ee3o\u031b\u0323 \u1ee5u\u0323 \u1ee7u\u0309 \u1ee9u\u031b\u0301 \u1eebu\u031b\u0300 " +
+    "\u1eedu\u031b\u0309 \u1eefu\u031b\u0303 \u1ef1u\u031b\u0323 \u1ef3y\u0300 \u1ef5y\u0323 \u1ef7y\u0309 \u1ef9y\u0303 \u1efa\u1efb " +
+    "\u1efc\u1efd \u1efe\u1eff \u1f00\u03b1\u0313 \u1f01\u03b1\u0314 \u1f02\u03b1\u0313\u0300 \u1f03\u03b1\u0314\u0300 " +
+    "\u1f04\u03b1\u0313\u0301 \u1f05\u03b1\u0314\u0301 \u1f06\u03b1\u0313\u0342 \u1f07\u03b1\u0314\u0342 \u1f10\u03b5\u0313 " +
+    "\u1f11\u03b5\u0314 \u1f12\u03b5\u0313\u0300 \u1f13\u03b5\u0314\u0300 \u1f14\u03b5\u0313\u0301 \u1f15\u03b5\u0314\u0301 " +
+    "\u1f20\u03b7\u0313 \u1f21\u03b7\u0314 \u1f22\u03b7\u0313\u0300 \u1f23\u03b7\u0314\u0300 \u1f24\u03b7\u0313\u0301 " +
+    "\u1f25\u03b7\u0314\u0301 \u1f26\u03b7\u0313\u0342 \u1f27\u03b7\u0314\u0342 \u1f30\u03b9\u0313 \u1f31\u03b9\u0314 " +
+    "\u1f32\u03b9\u0313\u0300 \u1f33\u03b9\u0314\u0300 \u1f34\u03b9\u0313\u0301 \u1f35\u03b9\u0314\u0301 \u1f36\u03b9\u0313\u0342 " +
+    "\u1f37\u03b9\u0314\u0342 \u1f40\u03bf\u0313 \u1f41\u03bf\u0314 \u1f42\u03bf\u0313\u0300 \u1f43\u03bf\u0314\u0300 " +
+    "\u1f44\u03bf\u0313\u0301 \u1f45\u03bf\u0314\u0301 \u1f50\u03c5\u0313 \u1f51\u03c5\u0314 \u1f52\u03c5\u0313\u0300 " +
+    "\u1f53\u03c5\u0314\u0300 \u1f54\u03c5\u0313\u0301 \u1f55\u03c5\u0314\u0301 \u1f56\u03c5\u0313\u0342 \u1f57\u03c5\u0314\u0342 " +
+    "\u1f60\u03c9\u0313 \u1f61\u03c9\u0314 \u1f62\u03c9\u0313\u0300 \u1f63\u03c9\u0314\u0300 \u1f64\u03c9\u0313\u0301 " +
+    "\u1f65\u03c9\u0314\u0301 \u1f66\u03c9\u0313\u0342 \u1f67\u03c9\u0314\u0342 \u1f70\u03b1\u0300 \u1f71\u03b1\u0301 \u1f72\u03b5\u0300 " +
+    "\u1f73\u03b5\u0301 \u1f74\u03b7\u0300 \u1f75\u03b7\u0301 \u1f76\u03b9\u0300 \u1f77\u03b9\u0301 \u1f78\u03bf\u0300 " +
+    "\u1f79\u03bf\u0301 \u1f7a\u03c5\u0300 \u1f7b\u03c5\u0301 \u1f7c\u03c9\u0300 \u1f7d\u03c9\u0301 \u1f80\u03b1\u0313\u0345 " +
+    "\u1f81\u03b1\u0314\u0345 \u1f82\u03b1\u0313\u0300\u0345 \u1f83\u03b1\u0314\u0300\u0345 \u1f84\u03b1\u0313\u0301\u0345 " +
+    "\u1f85\u03b1\u0314\u0301\u0345 \u1f86\u03b1\u0313\u0342\u0345 \u1f87\u03b1\u0314\u0342\u0345 \u1f90\u03b7\u0313\u0345 " +
+    "\u1f91\u03b7\u0314\u0345 \u1f92\u03b7\u0313\u0300\u0345 \u1f93\u03b7\u0314\u0300\u0345 \u1f94\u03b7\u0313\u0301\u0345 " +
+    "\u1f95\u03b7\u0314\u0301\u0345 \u1f96\u03b7\u0313\u0342\u0345 \u1f97\u03b7\u0314\u0342\u0345 \u1fa0\u03c9\u0313\u0345 " +
+    "\u1fa1\u03c9\u0314\u0345 \u1fa2\u03c9\u0313\u0300\u0345 \u1fa3\u03c9\u0314\u0300\u0345 \u1fa4\u03c9\u0313\u0301\u0345 " +
+    "\u1fa5\u03c9\u0314\u0301\u0345 \u1fa6\u03c9\u0313\u0342\u0345 \u1fa7\u03c9\u0314\u0342\u0345 \u1fb0\u03b1\u0306 \u1fb1\u03b1\u0304 " +
+    "\u1fb2\u03b1\u0300\u0345 \u1fb3\u03b1\u0345 \u1fb4\u03b1\u0301\u0345 \u1fb6\u03b1\u0342 \u1fb7\u03b1\u0342\u0345 \u1fbd\u25cc\u0313 " +
+    "\u1fbe\u03b9 \u1fbf\u25cc\u0313 \u1fc0\u25cc\u0342 \u1fc1\u25cc\u0308\u0342 \u1fc2\u03b7\u0300\u0345 \u1fc3\u03b7\u0345 " +
+    "\u1fc4\u03b7\u0301\u0345 \u1fc6\u03b7\u0342 \u1fc7\u03b7\u0342\u0345 \u1fcd\u25cc\u0313\u0300 \u1fce\u25cc\u0313\u0301 " +
+    "\u1fcf\u25cc\u0313\u0342 \u1fd0\u03b9\u0306 \u1fd1\u03b9\u0304 \u1fd2\u03b9\u0308\u0300 \u1fd3\u03b9\u0308\u0301 \u1fd6\u03b9\u0342 " +
+    "\u1fd7\u03b9\u0308\u0342 \u1fdd\u25cc\u0314\u0300 \u1fde\u25cc\u0314\u0301 \u1fdf\u25cc\u0314\u0342 \u1fe0\u03c5\u0306 " +
+    "\u1fe1\u03c5\u0304 \u1fe2\u03c5\u0308\u0300 \u1fe3\u03c5\u0308\u0301 \u1fe4\u03c1\u0313 \u1fe5\u03c1\u0314 \u1fe6\u03c5\u0342 " +
+    "\u1fe7\u03c5\u0308\u0342 \u1fed\u25cc\u0308\u0300 \u1fee\u25cc\u0308\u0301 \u1fef` \u1ff2\u03c9\u0300\u0345 \u1ff3\u03c9\u0345 " +
+    "\u1ff4\u03c9\u0301\u0345 \u1ff6\u03c9\u0342 \u1ff7\u03c9\u0342\u0345 \u1ffd\u25cc\u0301 \u1ffe\u25cc\u0314 \u2010- \u2011- " +
+    "\u2017\u25cc\u0333 \u2024. \u2025.. \u2026... \u2033\u2032\u2032 \u2034\u2032\u2032\u2032 \u2036\u2035\u2035 " +
+    "\u2037\u2035\u2035\u2035 \u203c!! \u203e\u25cc\u0305 \u2047?? \u2048?! \u2049!? \u2057\u2032\u2032\u2032\u2032 \u20700 \u2071i " +
+    "\u20744 \u20755 \u20766 \u20777 \u20788 \u20799 \u207a+ \u207b\u2212 \u207c= \u207d( \u207e) \u207fn \u20800 \u20811 \u20822 " +
+    "\u20833 \u20844 \u20855 \u20866 \u20877 \u20888 \u20899 \u208a+ \u208b\u2212 \u208c= \u208d( \u208e) \u2090a \u2091e \u2092o " +
+    "\u2093x \u2094\u0259 \u2095h \u2096k \u2097l \u2098m \u2099n \u209ap \u209bs \u209ct \u20a8rs \u2100a/c \u2101a/s \u2102c " +
+    "\u2103\u00b0c \u2105c/o \u2106c/u \u2107\u025b \u2109\u00b0f \u210ag \u210bh \u210ch \u210dh \u210eh \u210f\u0127 \u2110i \u2111i " +
+    "\u2112l \u2113l \u2115n \u2116no \u2119p \u211aq \u211br \u211cr \u211dr \u2120sm \u2121tel \u2122tm \u2124z \u2126\u03c9 \u2128z " +
+    "\u212ak \u212ba\u030a \u212cb \u212dc \u212fe \u2130e \u2131f \u2132\u214e \u2133m \u2134o \u2135\u05d0 \u2136\u05d1 \u2137\u05d2 " +
+    "\u2138\u05d3 \u2139i \u213bfax \u213c\u03c0 \u213d\u03b3 \u213e\u03b3 \u213f\u03c0 \u2140\u2211 \u2145d \u2146d \u2147e \u2148i " +
+    "\u2149j \u21501\u20447 \u21511\u20449 \u21521\u204410 \u21531\u20443 \u21542\u20443 \u21551\u20445 \u21562\u20445 \u21573\u20445 " +
+    "\u21584\u20445 \u21591\u20446 \u215a5\u20446 \u215b1\u20448 \u215c3\u20448 \u215d5\u20448 \u215e7\u20448 \u215f1\u2044 \u2170i " +
+    "\u2171ii \u2172iii \u2173iv \u2174v \u2175vi \u2176vii \u2177viii \u2178ix \u2179x \u217axi \u217bxii \u217cl \u217dc \u217ed " +
+    "\u217fm \u2183\u2184 \u21890\u20443 \u24601 \u24612 \u24623 \u24634 \u24645 \u24656 \u24667 \u24678 \u24689 \u246910 \u246a11 " +
+    "\u246b12 \u246c13 \u246d14 \u246e15 \u246f16 \u247017 \u247118 \u247219 \u247320 \ufb00ff \ufb01fi \ufb02fl \ufb03ffi \ufb04ffl " +
+    "\ufb05st \ufb06st";
+var FOLD = {};
+(function () {
+    var entries = FOLD_TABLE.split(" ");
+    for (var i = 0; i < entries.length; i++) FOLD[entries[i].charCodeAt(0)] = entries[i].substring(1);
+})();
+
+// Ein Zeichen in der Vergleichsform; Leerraum ist die leere Zeichenkette
+function compactChar(code) {
+    if (isSpaceCode(code)) return "";
+    if (code >= 0xFF01 && code <= 0xFF5E) code -= 0xFEE0; // Formen voller Breite
+    var direct = FOLD[code];
+    if (direct !== undefined) return direct;
+    var lower = String.fromCharCode(code).toLowerCase();
+    if (code < 128) return lower;
+    var folded = FOLD[lower.charCodeAt(0)];
+    return folded !== undefined && lower.length === 1 ? folded : lower;
+}
+
+// Dasselbe je Bytewert, vorab berechnet
 var COMPACT_CHARS = [];
 (function () {
-    for (var c = 0; c < 256; c++) COMPACT_CHARS.push(isSpaceCode(c) ? "" : String.fromCharCode(c).toLowerCase());
+    for (var c = 0; c < 256; c++) COMPACT_CHARS.push(compactChar(c));
 })();
 
 // Baut Text aus Zeichencodes in Bloecken; Leerraum faellt gleich weg. Kurze
@@ -57,7 +182,7 @@ function CodeText() {
     this.count = 0;
 }
 CodeText.prototype.add = function (code) {
-    var piece = code < 256 ? COMPACT_CHARS[code] : (isSpaceCode(code) ? "" : String.fromCharCode(code).toLowerCase());
+    var piece = code < 256 ? COMPACT_CHARS[code] : compactChar(code);
     if (piece === "") return;
     this.chunk += piece;
     if (++this.count >= 64) {
@@ -152,19 +277,59 @@ function entityDecoded(text) {
             out.push(part);
             continue;
         }
-        if (!isSpaceCode(code)) out.push(String.fromCharCode(code).toLowerCase());
+        out.push(compactChar(code));
         out.push(part.substring(end + 1));
     }
     return joinAll(out);
 }
 
-// Steht ein Suchbegriff im (schon kompakten) Text?
-function compactHit(text) {
-    if (text === "" || NEEDLES.length === 0) return false;
-    for (var i = 0; i < NEEDLES.length; i++) {
-        if (text.indexOf(NEEDLES[i]) >= 0) return true;
+// Akzent, der zum Buchstaben davor gehoert (U+0300 bis U+036F)
+function isMarkCode(code) {
+    return code >= 0x300 && code <= 0x36F;
+}
+
+// Steht der Begriff im Text? "schu" steht nicht in "schu\u0308ler":
+// Folgt ein Akzent, endet der Begriff mitten in einem Buchstaben. Geteilt
+// statt weitergesucht, damit die Arbeit linear bleibt.
+function needleHit(text, needle) {
+    if (text.indexOf(needle) < 0) return false;
+    var parts = text.split(needle);
+    for (var i = 1; i < parts.length; i++) {
+        if (parts[i] === "" || !isMarkCode(parts[i].charCodeAt(0))) return true;
     }
     return false;
+}
+
+function isLetterCode(code) {
+    if (code < 0xC0) return code >= 97 && code <= 122;
+    return code !== 0xD7 && code !== 0xF7 && (code < 0x2000 || code > 0x2BFF) && code !== 0xFFFD;
+}
+
+// Ohne Trennstriche zwischen Buchstaben ("muster-mann" liest sich auch als
+// "mustermann"); zwischen Ziffern bleiben sie, "1-2" ist nicht "12"
+function hyphenJoined(text) {
+    var parts = text.split("-");
+    var out = [parts[0]];
+    for (var i = 1; i < parts.length; i++) {
+        var before = parts[i - 1];
+        var letters = before !== "" && parts[i] !== "" && isLetterCode(before.charCodeAt(before.length - 1)) && isLetterCode(parts[i].charCodeAt(0));
+        out.push(letters ? parts[i] : "-" + parts[i]);
+    }
+    return joinAll(out);
+}
+
+function anyNeedleHit(text) {
+    for (var i = 0; i < NEEDLES.length; i++) {
+        if (needleHit(text, NEEDLES[i])) return true;
+    }
+    return false;
+}
+
+// Steht ein Suchbegriff im (schon kompakten) Text, auch mit Trennstrich?
+function compactHit(text) {
+    if (text === "" || NEEDLES.length === 0) return false;
+    if (anyNeedleHit(text)) return true;
+    return text.indexOf("-") >= 0 && anyNeedleHit(hyphenJoined(text));
 }
 
 // Kompakter Text samt seiner Lesarten mit aufgeloesten %XX und &...;

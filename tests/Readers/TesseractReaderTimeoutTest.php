@@ -32,11 +32,13 @@ class TesseractReaderTimeoutTest extends BaseTestCase {
 
         $this->workDir = sys_get_temp_dir() . '/pdftk-deskew-' . bin2hex(random_bytes(4));
         mkdir($this->workDir . '/bin', 0700, true);
-        // Seite 2 meldet, was Shell bei einer Zeitueberschreitung meldet
-        file_put_contents($this->workDir . '/bin/mogrify', "#!/bin/sh\ncase \"\$*\" in *seite-2*) exit 124;; esac\nexit 0\n");
+        // Seite 2 meldet, was Shell bei einer Zeitueberschreitung meldet, Seite 3 einen
+        // vom Kernel beendeten Lauf, Seite 4 einen gewoehnlichen Fehler
+        file_put_contents($this->workDir . '/bin/mogrify', "#!/bin/sh\ncase \"\$*\" in *seite-2*) exit 124;; *seite-3*) exit 137;; *seite-4*) exit 1;; esac\nexit 0\n");
         chmod($this->workDir . '/bin/mogrify', 0700);
-        file_put_contents($this->workDir . '/seite-1.png', '');
-        file_put_contents($this->workDir . '/seite-2.png', '');
+        foreach ([1, 2, 3, 4] as $page) {
+            file_put_contents($this->workDir . "/seite-{$page}.png", '');
+        }
     }
 
     protected function tearDown(): void {
@@ -52,6 +54,11 @@ class TesseractReaderTimeoutTest extends BaseTestCase {
 
     public function test_deskew_ohne_abbruch_bleibt_brauchbar(): void {
         $this->assertTrue($this->deskew($this->workDir . '/seite-1.png'));
+    }
+
+    public function test_deskew_durch_signal_beendet_ist_unbrauchbar_ein_gewoehnlicher_fehler_nicht(): void {
+        $this->assertFalse($this->deskew($this->workDir . '/seite-1.png', $this->workDir . '/seite-3.png'));
+        $this->assertTrue($this->deskew($this->workDir . '/seite-1.png', $this->workDir . '/seite-4.png'));
     }
 
     private function deskew(string ...$pages): bool {
