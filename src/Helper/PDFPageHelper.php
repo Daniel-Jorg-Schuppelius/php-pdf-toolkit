@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace PDFToolkit\Helper;
 
+use CommonToolkit\Helper\Data\NumberHelper;
 use CommonToolkit\Helper\FileSystem\{File, Folder};
 use CommonToolkit\Helper\{Platform, Shell};
 use ERRORToolkit\Traits\ErrorLog;
@@ -300,7 +301,7 @@ final class PDFPageHelper {
                 '[TEXT-FILE]' => $textFile,
                 '[POSITION]' => $position,
                 '[SIZE]' => number_format($size, 2, '.', ''),
-                '[MARGIN-MM]' => number_format($marginMm, 2, '.', ''),
+                '[MARGIN-MM]' => NumberHelper::toUSFormat($marginMm),
                 '[ANGLE]' => number_format($angle, 2, '.', ''),
                 '[OPACITY]' => number_format($opacity, 3, '.', ''),
                 '[COLOR]' => $color,
@@ -504,7 +505,7 @@ final class PDFPageHelper {
             $pages = self::runScript('mutool-image-page', 'image-page.js', [
                 '[OUTPUT]' => $outputPath,
                 '[SHEET]' => $sheet,
-                '[MARGIN-MM]' => number_format($marginMm, 2, '.', ''),
+                '[MARGIN-MM]' => NumberHelper::toUSFormat($marginMm),
                 '[ORIENTATION]' => $orientation,
                 // Mehrere Pfade als Liste: ein Argument je Bild
                 '[IMAGES]' => $imagePaths,
@@ -707,11 +708,11 @@ final class PDFPageHelper {
     private static function fileStamp(string $path): ?string {
         clearstatcache(true, $path);
         // Beim Zerlegen in Einzeldateien ist die Ausgabe ein Ordner
-        if (!is_file($path)) {
+        if (!File::isFile($path)) {
             return null;
         }
 
-        return filemtime($path) . ':' . filesize($path);
+        return File::modifiedTime($path) . ':' . File::size($path);
     }
 
     /**

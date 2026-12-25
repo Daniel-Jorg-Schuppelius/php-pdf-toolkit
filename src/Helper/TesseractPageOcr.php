@@ -134,7 +134,7 @@ final class TesseractPageOcr {
      */
     public static function renderedPages(string $pdfPath, string $directory): ?array {
         $pages = [];
-        foreach (glob($directory . '/page-*.png') ?: [] as $png) {
+        foreach (Folder::findByPattern($directory, 'page-*.png') as $png) {
             if (preg_match('/-(\d+)\.png$/', $png, $m) === 1) {
                 $pages[(int) $m[1]] = $png;
             }

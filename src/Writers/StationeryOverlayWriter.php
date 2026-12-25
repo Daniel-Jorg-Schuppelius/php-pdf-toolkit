@@ -12,7 +12,7 @@ declare(strict_types=1);
 
 namespace PDFToolkit\Writers;
 
-use CommonToolkit\Helper\FileSystem\Folder;
+use CommonToolkit\Helper\FileSystem\{File, Folder};
 use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Enums\PdfToolNote;
 use PDFToolkit\Helper\{FpdiPageSize, PDFOptimizeHelper, PDFPageExtrasHelper, TempPath};
@@ -149,7 +149,7 @@ final class StationeryOverlayWriter {
         // Ein genannter Bogen, den es nicht gibt, ist ein Fehler: Sonst ginge
         // der Beleg ohne Briefkopf hinaus und gälte als gelungen
         foreach (['Content' => $contentPath, 'Stationery' => $firstPath, 'Following stationery' => $followingPath] as $role => $path) {
-            if ($path !== null && $path !== '' && !is_file($path)) {
+            if ($path !== null && $path !== '' && !File::isFile($path)) {
                 $this->logError($role . ' PDF not found: ' . $path);
 
                 return null;

@@ -49,7 +49,7 @@ final class PDFPageExtrasHelper {
             return null;
         }
         clearstatcache(true, $path);
-        $key = $path . '|' . filesize($path) . '|' . filemtime($path) . '|' . fileinode($path);
+        $key = $path . '|' . File::size($path) . '|' . File::modifiedTime($path) . '|' . fileinode($path);
         if (self::$inspectedKey === $key) {
             return self::$inspected;
         }
