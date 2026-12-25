@@ -1,0 +1,18 @@
+# Nicht im Composer-Archiv: Tests, CI, Entwicklerwerkzeug. Zur Laufzeit und
+# beim Deploy gebraucht werden src/, config/, data/ und scripts/install-tessdata.php.
+.editorconfig       export-ignore
+.gitattributes      export-ignore
+.github/            export-ignore
+.gitignore          export-ignore
+.gitleaks.toml      export-ignore
+.gitmodules         export-ignore
+.markdownlintignore export-ignore
+.samples/           export-ignore
+installscript       export-ignore
+phpstan.neon.dist   export-ignore
+phpunit.xml         export-ignore
+phpunit.xml.dist    export-ignore
+pint.json           export-ignore
+scripts/ci/         export-ignore
+scripts/fix-pdfa-glyph-names.php export-ignore
+tests/              export-ignore
