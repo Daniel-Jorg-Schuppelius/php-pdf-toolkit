@@ -66,7 +66,17 @@ function setPageTree(doc, root, pages) {
 
 // ------------------------------------------------------------ Seiten entfernen
 
-// cut = { doc, root, trailer, kept: { Objektnummer: true }, gone: { Objektnummer: true } }
+// Stand eines Umbaus. pages sind die Seiten des Ergebnisses.
+//   kept        - Objektnummern dieser Seiten
+//   gone        - Objektnummern, auf die am Ende nichts mehr zeigen darf
+//   keptAnnots  - Objektnummern der Anmerkungen, die bleiben
+//   goneNames   - benannte Ziele auf weggefallene Seiten
+//   unsure      - es liess sich nicht alles pruefen
+function newCut(doc, root, trailer, pages) {
+    var cut = { doc: doc, root: root, trailer: trailer, kept: {}, gone: {}, keptAnnots: {}, goneNames: {}, extract: false, unsure: false };
+    for (var p = 0; p < pages.length; p++) cut.kept[objectKey(pages[p])] = true;
+    return cut;
+}
 
 // Gehoert das Objekt zu einer weggefallenen Seite? Seitenobjekte, die schon
 // vorher neben dem Baum standen (Rest eines anderen Werkzeugs), zaehlen mit.
@@ -618,9 +628,9 @@ function emptyObject(obj) {
 // Liefert { gone: [Objektnummer, ...], unsure: true, wenn sich nicht pruefen
 // liess, ob gemeinsame Ressourcen noch gebraucht werden }.
 function cutPages(doc, root, trailer, pages, gonePages, owners, extract) {
-    var cut = { doc: doc, root: root, trailer: trailer, kept: {}, gone: {}, keptAnnots: {}, goneNames: {}, extract: extract === true, unsure: false };
+    var cut = newCut(doc, root, trailer, pages);
+    cut.extract = extract === true;
     var p;
-    for (p = 0; p < pages.length; p++) cut.kept[objectKey(pages[p])] = true;
     var streams = {};
     function eachContent(page, fn) {
         var contents = page.get("Contents");
@@ -669,11 +679,13 @@ function cutPages(doc, root, trailer, pages, gonePages, owners, extract) {
     var reached = cutReferences(cut);
     for (var key in streams) if (reached[key]) fail("Inhalt einer entfernten Seite ist weiter in Gebrauch (Objekt " + key + ")");
 
-    var gone = [];
-    var id;
-    for (id in cut.gone) gone.push(parseInt(id, 10));
-    for (id in streams) gone.push(parseInt(id, 10));
-    return { gone: gone, unsure: cut.unsure };
+    return { gone: numbersOf(cut.gone).concat(numbersOf(streams)), unsure: cut.unsure };
+}
+
+function numbersOf(map) {
+    var numbers = [];
+    for (var id in map) numbers.push(parseInt(id, 10));
+    return numbers;
 }
 
 // Nachweis an der gespeicherten Datei: Seitenobjekte neben dem Baum und

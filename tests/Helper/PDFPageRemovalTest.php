@@ -75,12 +75,10 @@ final class PDFPageRemovalTest extends BaseTestCase {
     }
 
     public function test_removal_reaches_into_object_streams(): void {
-        if (trim((string) shell_exec('command -v qpdf')) === '') {
+        $source = PagesProbe::withObjectStreams(PagesProbe::build($this->dir . '/quelle.pdf', self::ALL), $this->dir . '/objektstroeme.pdf');
+        if ($source === null) {
             $this->markTestSkipped('qpdf nicht verfügbar');
         }
-        $plain = PagesProbe::build($this->dir . '/quelle.pdf', self::ALL);
-        $source = $this->dir . '/objektstroeme.pdf';
-        shell_exec(sprintf('qpdf --object-streams=generate --compress-streams=y %s %s 2>&1', escapeshellarg($plain), escapeshellarg($source)));
         $this->assertStringContainsString('/ObjStm', (string) file_get_contents($source));
         $this->assertStringNotContainsString(PagesProbe::MARK, (string) file_get_contents($source));
         $this->assertTrue(PagesProbe::carries($source));

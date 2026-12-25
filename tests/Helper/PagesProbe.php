@@ -50,6 +50,27 @@ final class PagesProbe {
     }
 
     /**
+     * Schreibt eine PDF aus fertigen Objekten; Objekt 1 ist der Katalog.
+     *
+     * @param array<int, string> $objects Objektnummer -> Inhalt; Ströme über {@see stream()}
+     */
+    public static function write(string $path, array $objects): string {
+        $probe = new self;
+        $probe->objects = $objects;
+        $probe->next = max(array_keys($objects)) + 1;
+        file_put_contents($path, $probe->file(1));
+
+        return $path;
+    }
+
+    /** Dieselbe Datei mit Objektströmen, sofern qpdf da ist; sonst null */
+    public static function withObjectStreams(string $pdf, string $output): ?string {
+        shell_exec(sprintf('qpdf --object-streams=generate --compress-streams=y %s %s 2>&1', escapeshellarg($pdf), escapeshellarg($output)));
+
+        return is_file($output) ? $output : null;
+    }
+
+    /**
      * Steht der Text irgendwo in der Datei? Gesucht wird ohne PDF-Werkzeug in
      * den rohen Bytes und in jedem entpackten Strom (damit auch in
      * Objektströmen), als Bytes, in UTF-16BE und als Hex-Zeichenkette - ein
@@ -105,7 +126,7 @@ final class PagesProbe {
         return $this->next++;
     }
 
-    private static function stream(string $dict, string $data): string {
+    public static function stream(string $dict, string $data): string {
         return sprintf("<< %s /Length %d >>\nstream\n%s\nendstream", $dict, strlen($data), $data);
     }
 

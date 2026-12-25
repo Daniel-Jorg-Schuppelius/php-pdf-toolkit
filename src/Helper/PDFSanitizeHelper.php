@@ -15,6 +15,7 @@ namespace PDFToolkit\Helper;
 use CommonToolkit\Helper\FileSystem\File;
 use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Config\Config;
+use PDFToolkit\Enums\PdfToolNote;
 
 /**
  * PDF bereinigen, bevor sie das Haus verlässt: Formularfelder und
@@ -31,9 +32,9 @@ final class PDFSanitizeHelper {
     public const REMOVE_ANNOTATIONS = 'annots';
     /** Verknüpfungen */
     public const REMOVE_LINKS = 'links';
-    /** Formularfelder samt AcroForm; ohne vorheriges Einbrennen verschwinden die Werte */
+    /** Formularfelder samt AcroForm, XFA und Signaturen; ohne vorheriges Einbrennen verschwinden die Werte */
     public const REMOVE_FORMS = 'forms';
-    /** JavaScript und Aktionen (Names/JavaScript, OpenAction, AA an Dokument, Seiten, Anmerkungen, Feldern) */
+    /** JavaScript, wo immer es hängt (Dokument, Lesezeichen, Folgeaktionen, Medien, XFA), und die AA-Aktionen an Dokument, Seiten, Anmerkungen, Feldern */
     public const REMOVE_JAVASCRIPT = 'javascript';
     /** Eingebettete Dateien, wo immer sie hängen: Names/EmbeddedFiles, Dateianhang-Anmerkungen, /AF (E-Rechnung, PDF/A-3), Mappe */
     public const REMOVE_ATTACHMENTS = 'attachments';
@@ -90,10 +91,18 @@ final class PDFSanitizeHelper {
     /**
      * Entfernt die genannten Bestandteile; der Seiteninhalt bleibt.
      *
+     * Entfernt heißt: nicht mehr in der Datei. Das Skript löst auch die
+     * Verweise aus Strukturbaum, Elternfeldern und Antworten und sieht danach
+     * jedes Objekt der geschriebenen Datei an; steht noch etwas davon darin,
+     * ist das Ergebnis null und die Ausgabe verworfen.
+     *
      * @param list<string> $removals Werte aus {@see REMOVALS} und {@see EXTENDED_REMOVALS}
+     * @param list<PdfToolNote>|null $notes Hinweise zum Ergebnis
+     * @param-out list<PdfToolNote> $notes
      * @return int|null Seitenzahl der Datei, null bei Fehler
      */
-    public static function sanitize(string $inputPath, string $outputPath, array $removals): ?int {
+    public static function sanitize(string $inputPath, string $outputPath, array $removals, ?array &$notes = null): ?int {
+        $notes = [];
         if (!PDFHelper::isValidPdf($inputPath)) {
             self::logError('Ungültige PDF-Datei', ['path' => $inputPath]);
             return null;
@@ -115,7 +124,7 @@ final class PDFSanitizeHelper {
             '[INPUT]' => $inputPath,
             '[OUTPUT]' => $outputPath,
             '[WHAT]' => implode(',', array_keys($what)),
-        ]);
+        ], notes: $notes);
         if ($pages === null || !File::exists($outputPath)) {
             return null;
         }
