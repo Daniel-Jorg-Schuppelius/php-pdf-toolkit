@@ -440,6 +440,7 @@
             "package": "ghostscript",
             "arguments": [
                 "-dSAFER",
+                "-dUseCropBox",
                 "-sDEVICE=pdfwrite",
                 "-dNOPAUSE",
                 "-dBATCH",
@@ -464,6 +465,7 @@
             "package": "ghostscript",
             "arguments": [
                 "-dSAFER",
+                "-dUseCropBox",
                 "-dNOPAUSE",
                 "-dBATCH",
                 "-dQUIET",
@@ -595,6 +597,7 @@
             "package": "ghostscript",
             "arguments": [
                 "-dSAFER",
+                "-dUseCropBox",
                 "-dNOPAUSE",
                 "-dBATCH",
                 "-dQUIET",
@@ -666,6 +669,7 @@
             "package": "ghostscript",
             "arguments": [
                 "-dSAFER",
+                "-dUseCropBox",
                 "-sDEVICE=pdfwrite",
                 "-dNOPAUSE",
                 "-dBATCH",

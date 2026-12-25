@@ -29,8 +29,9 @@ final class PDFCropHelper {
     /**
      * Schneidet eine PDF-Seite auf einen definierten Bereich zu.
      *
-     * Die CropBox wird in PDF-Punkten (1pt = 1/72 Zoll) angegeben.
-     * Koordinatenursprung ist unten links.
+     * Der Bereich wird in PDF-Punkten (1pt = 1/72 Zoll) angegeben.
+     * Koordinatenursprung ist unten links auf der sichtbaren Seite (CropBox,
+     * gedreht wie angezeigt) - derselbe Raum wie {@see getPageDimensions()}.
      *
      * Abgeschnittener Text ist danach weg, ein Bild bleibt ganz in der Datei
      * (auch der abgeschnittene Teil eines Scans). Wer das Ergebnis weitergibt,
@@ -184,7 +185,7 @@ final class PDFCropHelper {
      */
     public static function cropToContent(string $inputPath, string $outputPath, float $padding = 0.0, int $page = 1): bool {
         $box = self::contentBox($inputPath, $page);
-        $dims = $box !== null ? self::getPageDimensions($inputPath) : null;
+        $dims = $box !== null ? self::getPageDimensions($inputPath, $page) : null;
         if ($box === null || $dims === null) {
             return false;
         }
@@ -267,7 +268,7 @@ final class PDFCropHelper {
         int $page = 1,
         array $margins = []
     ): bool {
-        $dimensions = self::getPageDimensions($inputPath);
+        $dimensions = self::getPageDimensions($inputPath, $page);
         if ($dimensions === null) {
             return false;
         }
@@ -304,7 +305,7 @@ final class PDFCropHelper {
         int $page = 1,
         array $margins = []
     ): bool {
-        $dimensions = self::getPageDimensions($inputPath);
+        $dimensions = self::getPageDimensions($inputPath, $page);
         if ($dimensions === null) {
             return false;
         }
@@ -324,14 +325,26 @@ final class PDFCropHelper {
     }
 
     /**
-     * Ermittelt die Seitenmaße einer PDF in Punkten.
+     * Ermittelt die Maße einer Seite in Punkten (sichtbare Seite, CropBox).
      *
      * Berücksichtigt die PDF-Rotation: Bei Rotate 90° oder 270° werden
      * Breite und Höhe getauscht, sodass die effektiven Anzeigemaße zurückgegeben werden.
      *
+     * @param int $page Seitennummer (1-basiert)
      * @return array{width: float, height: float}|null null bei Fehler
      */
-    public static function getPageDimensions(string $inputPath): ?array {
+    public static function getPageDimensions(string $inputPath, int $page = 1): ?array {
+        if ($page > 1) {
+            $size = PDFHelper::getAllPageSizes($inputPath)[$page] ?? null;
+            if ($size === null) {
+                self::logError('Konnte Seitengröße nicht ermitteln', ['path' => $inputPath, 'page' => $page]);
+                return null;
+            }
+
+            return $size->rotation % 180 === 0
+                ? ['width' => $size->widthPt, 'height' => $size->heightPt]
+                : ['width' => $size->heightPt, 'height' => $size->widthPt];
+        }
         $metadata = PDFHelper::getMetadata($inputPath);
         if (empty($metadata['Page size'])) {
             self::logError('Konnte Seitengröße nicht ermitteln', ['path' => $inputPath]);
