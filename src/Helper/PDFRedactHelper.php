@@ -64,16 +64,18 @@ final class PDFRedactHelper {
     /** Zeichen, die ein Begriff vor und nach einer Trennung am Zeilenende mindestens behält */
     public const BREAK_MIN_CHARS = 2;
 
-    /** Trennstriche am Zeilenende: Bindestrich, weicher Trennstrich, U+2010, U+2011 */
-    private const HYPHENS = '\\-\x{AD}\x{2010}\x{2011}';
-
     /**
      * Fundstellen der Suchbegriffe je Seite. Verglichen wird ohne Rücksicht
      * auf Groß-/Kleinschreibung, Leerraum und Unicode-Schreibweise
      * ({@see compact()}); ein Trennstrich zwischen zwei Buchstaben zählt nicht
-     * ("Muster-mann"), ein am Zeilenende getrenntes Wort wird mit der nächsten
-     * Zeile zusammen gelesen. Sonst darf ein Begriff mehrere Wörter umfassen,
-     * aber keine Zeile überschreiten.
+     * ("Muster-mann").
+     *
+     * Ein Begriff aus mehreren Wörtern darf über den Zeilenumbruch laufen, auch
+     * über mehrere Zeilen, ebenso ein am Zeilenende mit Trennstrich getrenntes
+     * Wort und eine lange Kennung ({@see PDFTermSearch}); jede Zeile bekommt ihr
+     * eigenes Rechteck. Nicht gefunden wird er über einen Seiten- oder
+     * Spaltenwechsel hinweg und wenn ein Wort ohne Trennstrich mitten im Wort
+     * umbricht.
      *
      * Die Rechtecke liegen im Seitenraum der Anzeige ({@see redact()}). Gesucht
      * wird in der ganzen MediaBox: Text außerhalb der sichtbaren Seite wird
@@ -85,25 +87,17 @@ final class PDFRedactHelper {
      * @return array<int, list<array{x0: float, y0: float, x1: float, y1: float}>> Seite -> Rechtecke
      */
     public static function findText(string $pdfPath, array $terms, bool $wholeLine = false, ?array $pages = null): array {
-        $needles = [];
-        foreach ($terms as $term) {
-            $needle = self::normalize((string) $term);
-            if ($needle !== '') {
-                $needles[] = $needle;
-            }
-        }
-        if ($needles === []) {
+        $search = new PDFTermSearch(array_map(strval(...), $terms));
+        if ($search->isEmpty()) {
             self::logError('Kein Suchbegriff angegeben');
             return [];
         }
 
-        $needles = array_values(array_filter(array_map(self::compact(...), $needles), static fn (string $needle): bool => $needle !== ''));
-
         $found = [];
         foreach (self::pageLines($pdfPath, $pages) as $pageNumber => $page) {
-            $hits = self::matchBreaks($page['lines'], $needles);
+            $hits = $search->hits($page['lines'], $page['flows'], $wholeLine);
             foreach ($page['lines'] as $index => $line) {
-                foreach (self::lineRects($line, self::matchLine($line, $needles) + ($hits[$index] ?? []), $wholeLine, $page['width']) as $rect) {
+                foreach (self::lineRects($line, $hits[$index] ?? [], $wholeLine, $page['width']) as $rect) {
                     // Aus der MediaBox (pdftotext) in die sichtbare Seite
                     $found[$pageNumber][] = [
                         'x0' => $rect['x0'] - $page['cropLeft'],
@@ -601,10 +595,11 @@ final class PDFRedactHelper {
      * Zeilen je Seite aus pdftotext -bbox-layout: Wörter mit Rechtecken in der
      * MediaBox, Drehung angewandt (so rastert auch pdftoppm). Breite und Höhe
      * sind die der MediaBox in der Anzeige, cropLeft und cropTop der Abstand der
-     * sichtbaren Seite davon. In sie rechnet erst {@see findText()} um.
+     * sichtbaren Seite davon. In sie rechnet erst {@see findText()} um. flows
+     * wie bei {@see parseLayout()}.
      *
      * @param list<int>|null $pages
-     * @return array<int, array{width: float, height: float, cropLeft: float, cropTop: float, lines: list<list<array{text: string, x0: float, y0: float, x1: float, y1: float}>>}>
+     * @return array<int, array{width: float, height: float, cropLeft: float, cropTop: float, lines: list<list<array{text: string, x0: float, y0: float, x1: float, y1: float}>>, flows: list<list<list<array{0: int, 1: int}>>>}>
      */
     public static function pageLines(string $pdfPath, ?array $pages = null): array {
         if (!PDFHelper::isValidPdf($pdfPath)) {
@@ -662,6 +657,7 @@ final class PDFRedactHelper {
                 'cropLeft' => $box->cropLeftPt ?? 0.0,
                 'cropTop' => $box->cropTopPt ?? 0.0,
                 'lines' => $layout['lines'],
+                'flows' => $layout['flows'],
             ];
         }
 
@@ -670,10 +666,13 @@ final class PDFRedactHelper {
 
     /**
      * Zerlegt die XHTML-Ausgabe von pdftotext -bbox-layout ohne DOM (die
-     * Dateien werden bei langen Auszügen groß).
+     * Dateien werden bei langen Auszügen groß). lines sind die Zeilen nach ihrer
+     * Lage auf der Seite ({@see groupLines()}), flows die Textflüsse von
+     * pdftotext (je Spalte einer): je Fluss seine Zeilen in Leserichtung, je
+     * Zeile die Wörter als [Zeile, Wort] in lines.
      *
      * @param array<int, int>|null $wanted
-     * @return array<int, array{width: float, height: float, lines: list<list<array{text: string, x0: float, y0: float, x1: float, y1: float}>>}>
+     * @return array<int, array{width: float, height: float, lines: list<list<array{text: string, x0: float, y0: float, x1: float, y1: float}>>, flows: list<list<list<array{0: int, 1: int}>>>}>
      */
     public static function parseLayout(string $html, int $firstPage, ?array $wanted = null): array {
         $result = [];
@@ -692,8 +691,16 @@ final class PDFRedactHelper {
             // duerfen negativ sein: eine Ueberschrift, die ueber den Seitenrand
             // ragt, steht bei yMin="-4.3" - und muss trotzdem gefunden werden.
             $words = [];
-            if (preg_match_all('#<word\s+xMin="(-?[\d.]+)"\s+yMin="(-?[\d.]+)"\s+xMax="(-?[\d.]+)"\s+yMax="(-?[\d.]+)">(.*?)</word>#s', $pageMatch[3], $wordMatches, PREG_SET_ORDER) > 0) {
+            $reading = [];
+            $flow = $row = -1;
+            if (preg_match_all('#<word\s+xMin="(-?[\d.]+)"\s+yMin="(-?[\d.]+)"\s+xMax="(-?[\d.]+)"\s+yMax="(-?[\d.]+)">(.*?)</word>|<(flow|line)\b#s', $pageMatch[3], $wordMatches, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL) > 0) {
                 foreach ($wordMatches as $w) {
+                    if ($w[5] === null) {
+                        $flow += $w[6] === 'flow' ? 1 : 0;
+                        $row++;
+                        continue;
+                    }
+                    $reading[$flow][$row][] = count($words);
                     $words[] = [
                         'text' => html_entity_decode($w[5], ENT_QUOTES | ENT_XML1, 'UTF-8'),
                         'x0' => (float) $w[1],
@@ -703,7 +710,23 @@ final class PDFRedactHelper {
                     ];
                 }
             }
-            $result[$pageNumber] = ['width' => (float) $pageMatch[1], 'height' => (float) $pageMatch[2], 'lines' => self::groupLines($words)];
+            $lines = [];
+            $places = [];
+            foreach (self::lineIndexes($words) as $line => $indexes) {
+                foreach ($indexes as $position => $index) {
+                    $lines[$line][] = $words[$index];
+                    $places[$index] = [$line, $position];
+                }
+            }
+            $result[$pageNumber] = [
+                'width' => (float) $pageMatch[1],
+                'height' => (float) $pageMatch[2],
+                'lines' => array_values($lines),
+                'flows' => array_map(
+                    static fn (array $rows): array => array_map(static fn (array $row): array => array_map(static fn (int $index): array => $places[$index], $row), array_values($rows)),
+                    array_values($reading),
+                ),
+            ];
         }
 
         return $result;
@@ -718,194 +741,50 @@ final class PDFRedactHelper {
      * @return list<list<array{text: string, x0: float, y0: float, x1: float, y1: float}>>
      */
     public static function groupLines(array $words): array {
-        usort($words, static fn (array $a, array $b): int => ($a['y0'] + $a['y1']) <=> ($b['y0'] + $b['y1']) ?: $a['x0'] <=> $b['x0']);
+        return array_map(static fn (array $line): array => array_map(static fn (int $index): array => $words[$index], $line), self::lineIndexes($words));
+    }
+
+    /**
+     * Zeilen von {@see groupLines()} als Stellen in $words.
+     *
+     * @internal
+     *
+     * @param list<array{x0: float, y0: float, x1: float, y1: float}> $words
+     * @return list<list<int>>
+     */
+    public static function lineIndexes(array $words): array {
+        $byColumn = static fn (int $a, int $b): int => $words[$a]['x0'] <=> $words[$b]['x0'];
+        $order = array_keys($words);
+        usort($order, static fn (int $a, int $b): int => ($words[$a]['y0'] + $words[$a]['y1']) <=> ($words[$b]['y0'] + $words[$b]['y1']) ?: $byColumn($a, $b));
         $lines = [];
         $current = [];
         $centerSum = 0.0;
         $heightSum = 0.0;
-        foreach ($words as $word) {
+        foreach ($order as $index) {
+            $word = $words[$index];
             $center = ($word['y0'] + $word['y1']) / 2;
             $height = max(0.1, $word['y1'] - $word['y0']);
             if ($current !== []) {
                 $n = count($current);
                 $tolerance = max(self::LINE_TOLERANCE, ($heightSum / $n) / 2);
                 if (abs($center - $centerSum / $n) > $tolerance) {
-                    usort($current, static fn (array $a, array $b): int => $a['x0'] <=> $b['x0']);
+                    usort($current, $byColumn);
                     $lines[] = $current;
                     $current = [];
                     $centerSum = 0.0;
                     $heightSum = 0.0;
                 }
             }
-            $current[] = $word;
+            $current[] = $index;
             $centerSum += $center;
             $heightSum += $height;
         }
         if ($current !== []) {
-            usort($current, static fn (array $a, array $b): int => $a['x0'] <=> $b['x0']);
+            usort($current, $byColumn);
             $lines[] = $current;
         }
 
         return $lines;
-    }
-
-    /**
-     * Text der Wörter in der Vergleichsform mit Zuordnung Zeichen -> Wort.
-     * Leerraum zählt nicht, weil pdftotext ihn nicht zuverlässig setzt: gesperrt
-     * gesetzte Wörter kommen als Einzelbuchstaben ("K O N T O A U S Z U G"),
-     * eine IBAN steht in Vierergruppen oder am Stück - der Mensch sucht, was er
-     * liest.
-     *
-     * @param array<int, array{text: string, x0: float, y0: float, x1: float, y1: float}> $words
-     * @return array{0: list<string>, 1: list<int>} Zeichen, Wortindex je Zeichen
-     */
-    private static function lineChars(array $words): array {
-        $chars = [];
-        $owner = [];
-        foreach ($words as $index => $word) {
-            foreach (mb_str_split(self::compact($word['text'])) as $char) {
-                $chars[] = $char;
-                $owner[] = $index;
-            }
-        }
-
-        return [$chars, $owner];
-    }
-
-    /**
-     * Wörter einer Zeile, von denen mindestens ein Zeichen zu einem Treffer gehört.
-     *
-     * @param list<array{text: string, x0: float, y0: float, x1: float, y1: float}> $words
-     * @param list<string> $needles Vergleichsform
-     * @return array<int, true>
-     */
-    private static function matchLine(array $words, array $needles): array {
-        [$chars, $owner] = self::lineChars($words);
-        $hit = self::hitWords(implode('', $chars), $owner, $needles);
-
-        // Zweite Lesart ohne Trennstriche zwischen Buchstaben
-        $joined = [];
-        $joinedOwner = [];
-        foreach ($chars as $i => $char) {
-            if ($char === '-' && preg_match('/^[\p{L}\p{M}]$/u', $chars[$i - 1] ?? '') === 1 && preg_match('/^\p{L}$/u', $chars[$i + 1] ?? '') === 1) {
-                continue;
-            }
-            $joined[] = $char;
-            $joinedOwner[] = $owner[$i];
-        }
-
-        return count($joined) === count($chars) ? $hit : $hit + self::hitWords(implode('', $joined), $joinedOwner, $needles);
-    }
-
-    /**
-     * @param list<int> $owner Wortindex je Zeichen
-     * @param list<string> $needles Vergleichsform
-     * @return array<int, true>
-     */
-    private static function hitWords(string $text, array $owner, array $needles): array {
-        $hit = [];
-        foreach ($needles as $needle) {
-            $offset = 0;
-            $length = mb_strlen($needle);
-            while (($position = mb_strpos($text, $needle, $offset)) !== false) {
-                $offset = $position + $length;
-                if (self::isMark(mb_substr($text, $offset, 1))) {
-                    continue; // "schu" steht nicht in "Schüler"
-                }
-                for ($i = $position; $i < $offset; $i++) {
-                    $hit[$owner[$i]] = true;
-                }
-            }
-        }
-
-        return $hit;
-    }
-
-    /**
-     * Am Zeilenende getrennte Begriffe ("Muster-" / "mann"): Ein Wort endet auf
-     * einen Trennstrich, und darunter beginnt in derselben Spalte der Rest.
-     *
-     * @param list<list<array{text: string, x0: float, y0: float, x1: float, y1: float}>> $lines
-     * @param list<string> $needles Vergleichsform
-     * @return array<int, array<int, true>> Zeile -> Wörter mit Treffer
-     */
-    private static function matchBreaks(array $lines, array $needles): array {
-        $hits = [];
-        foreach ($lines as $index => $words) {
-            foreach ($words as $position => $word) {
-                if (preg_match('/[\p{L}\p{M}][' . self::HYPHENS . ']$/u', $word['text']) !== 1) {
-                    continue;
-                }
-                [$chars, $owner] = self::lineChars(array_slice($words, 0, $position + 1));
-                $before = (string) preg_replace('/-$/', '', implode('', $chars));
-                $height = max(0.1, $word['y1'] - $word['y0']);
-                for ($next = $index + 1; $next < count($lines); $next++) {
-                    $below = $lines[$next];
-                    if ($below === [] || min(array_column($below, 'y0')) > $word['y1'] + 2 * $height) {
-                        break;
-                    }
-                    foreach (self::columnStarts($below, $word['x1'], $height) as $start) {
-                        [$restChars, $restOwner] = self::lineChars(array_slice($below, $start, null, true));
-                        $rest = implode('', $restChars);
-                        foreach ($needles as $needle) {
-                            foreach (self::breakLengths($needle, $before, $rest) as [$left, $right]) {
-                                for ($i = mb_strlen($before) - $left; $i < mb_strlen($before); $i++) {
-                                    $hits[$index][$owner[$i]] = true;
-                                }
-                                for ($i = 0; $i < $right; $i++) {
-                                    $hits[$next][$restOwner[$i]] = true;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        return $hits;
-    }
-
-    /**
-     * Wörter, mit denen in einer Zeile eine Spalte beginnt und die links vom
-     * Ende des getrennten Wortes stehen.
-     *
-     * @param list<array{text: string, x0: float, y0: float, x1: float, y1: float}> $words
-     * @return list<int>
-     */
-    private static function columnStarts(array $words, float $before, float $gap): array {
-        $starts = [];
-        foreach ($words as $index => $word) {
-            if ($word['x0'] < $before && ($index === 0 || $gap < $word['x0'] - $words[$index - 1]['x1'])) {
-                $starts[] = $index;
-            }
-        }
-
-        return $starts;
-    }
-
-    /**
-     * Stellen, an denen der Begriff zwischen den beiden Texten getrennt ist.
-     * Ein Bindestrich des Begriffs selbst ("Muster-Mann") ist dort der Trennstrich.
-     *
-     * @return list<array{0: int, 1: int}> Zeichen am Ende von $before, Zeichen am Anfang von $rest
-     */
-    private static function breakLengths(string $needle, string $before, string $rest): array {
-        $lengths = [];
-        $total = mb_strlen($needle);
-        for ($cut = self::BREAK_MIN_CHARS; $cut <= $total - self::BREAK_MIN_CHARS; $cut++) {
-            $left = (string) preg_replace('/-$/', '', mb_substr($needle, 0, $cut));
-            $right = mb_substr($needle, $cut);
-            if (str_ends_with($before, $left) && str_starts_with($rest, $right) && !self::isMark(mb_substr($rest, mb_strlen($right), 1))) {
-                $lengths[] = [mb_strlen($left), mb_strlen($right)];
-            }
-        }
-
-        return $lengths;
-    }
-
-    /** Akzent, der zum Buchstaben davor gehört (U+0300 bis U+036F, wie isMarkCode() in scrub-lib.js) */
-    private static function isMark(string $char): bool {
-        return $char >= "\u{300}" && $char <= "\u{36F}";
     }
 
     /**
@@ -926,7 +805,8 @@ final class PDFRedactHelper {
             return [['x0' => 0.0, 'y0' => max(0.0, $y0 - self::LINE_PADDING), 'x1' => $pageWidth, 'y1' => $y1 + self::LINE_PADDING]];
         }
 
-        // Zusammenhängende Trefferwörter zu einem Rechteck je Lauf
+        // Zusammenhängende Trefferwörter zu einem Rechteck je Lauf; senkrechte
+        // stehen in verschiedenen Zeilen, dazwischen läge fremder Text
         $rects = [];
         $current = null;
         foreach ($words as $index => $word) {
@@ -938,6 +818,10 @@ final class PDFRedactHelper {
                 continue;
             }
             $box = ['x0' => $word['x0'] - self::WORD_PADDING, 'y0' => $word['y0'] - self::WORD_PADDING, 'x1' => $word['x1'] + self::WORD_PADDING, 'y1' => $word['y1'] + self::WORD_PADDING];
+            if (mb_strlen($word['text']) > 1 && 1.5 * ($word['x1'] - $word['x0']) < $word['y1'] - $word['y0']) {
+                $rects[] = $box;
+                continue;
+            }
             if ($current === null) {
                 $current = $box;
             } else {
