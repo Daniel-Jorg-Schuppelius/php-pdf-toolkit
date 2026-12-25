@@ -113,24 +113,6 @@ function hexColor(hex) {
     return r.toFixed(3) + " " + g.toFixed(3) + " " + b.toFixed(3) + " rg";
 }
 
-// Eigenes (nicht geerbtes, nicht geteiltes) Unterwoerterbuch einer Seite
-function ownDictionary(doc, page, key) {
-    var own = page.get(key);
-    var copy = doc.newDictionary();
-    var source = isMissing(own) ? lookup(page, key) : own;
-    if (!isMissing(source)) eachEntry(source, function (k, v) { copy.put(k, v); });
-    page.put(key, copy);
-    return copy;
-}
-
-function ownSubDictionary(doc, dict, key) {
-    var copy = doc.newDictionary();
-    var source = dict.get(key);
-    if (!isMissing(source)) eachEntry(source, function (k, v) { copy.put(k, v); });
-    dict.put(key, copy);
-    return copy;
-}
-
 var doc = openPdf(input);
 var count = doc.countPages();
 if (firstPage < 1 || firstPage > count) fail("erste Seite " + firstPage + " gibt es nicht (" + count + " Seiten)");
@@ -146,12 +128,12 @@ var rad = angle * Math.PI / 180;
 var cosA = Math.cos(rad), sinA = Math.sin(rad);
 
 // Ein Text an (x, y) der Anzeige, um seine Mitte gedreht
-function textOperator(bytes, x, y, width) {
+function textOperator(fontName, bytes, x, y, width) {
     var h = size * 0.7;
     var cx = x + width / 2, cy = y + h / 2;
     var tx = cx - (cosA * width / 2 - sinA * h / 2);
     var ty = cy - (sinA * width / 2 + cosA * h / 2);
-    return "BT /CKStampF " + size + " Tf " + cosA.toFixed(6) + " " + sinA.toFixed(6) + " "
+    return "BT /" + fontName + " " + size + " Tf " + cosA.toFixed(6) + " " + sinA.toFixed(6) + " "
         + (-sinA).toFixed(6) + " " + cosA.toFixed(6) + " " + tx.toFixed(3) + " " + ty.toFixed(3)
         + " Tm " + pdfString(bytes) + " Tj ET\n";
 }
@@ -167,10 +149,10 @@ for (var i = firstPage - 1; i < count; i++) {
 
     // Anzeigekoordinaten -> Seitenkoordinaten (Drehung und sichtbarer Bereich)
     var cm;
-    if (rot === 90) cm = "0 1 -1 0 " + (box[0] + pw) + " " + box[1];
-    else if (rot === 180) cm = "-1 0 0 -1 " + (box[0] + pw) + " " + (box[1] + ph);
-    else if (rot === 270) cm = "0 -1 1 0 " + box[0] + " " + (box[1] + ph);
-    else cm = "1 0 0 1 " + box[0] + " " + box[1];
+    if (rot === 90) cm = [0, 1, -1, 0, box[0] + pw, box[1]];
+    else if (rot === 180) cm = [-1, 0, 0, -1, box[0] + pw, box[1] + ph];
+    else if (rot === 270) cm = [0, -1, 1, 0, box[0], box[1] + ph];
+    else cm = [1, 0, 0, 1, box[0], box[1]];
 
     var label = mode === "number"
         ? text.replace(/\{n\}/g, String(startNumber + stamped)).replace(/\{total\}/g, String(count))
@@ -178,11 +160,13 @@ for (var i = firstPage - 1; i < count; i++) {
     var bytes = winAnsiBytes(label);
     var width = textWidth(bytes, size);
 
+    var fontName = pageResource(doc, page, "Font", "CKStampF", pdfFont);
+    var stateName = pageResource(doc, page, "ExtGState", "CKStampG", pdfState);
     var ops = "";
     if (position === "fill") {
         var stepX = width + 3 * size, stepY = 6 * size;
         for (var y = -dh; y < 2 * dh; y += stepY) {
-            for (var x = -dw; x < 2 * dw; x += stepX) ops += textOperator(bytes, x, y, width);
+            for (var x = -dw; x < 2 * dw; x += stepX) ops += textOperator(fontName, bytes, x, y, width);
         }
     } else {
         var x0 = position.indexOf("left") >= 0 ? margin
@@ -191,34 +175,10 @@ for (var i = firstPage - 1; i < count; i++) {
         var y0 = position.indexOf("top") >= 0 ? dh - margin - size * 0.7
             : position.indexOf("bottom") >= 0 ? margin
             : (dh - size * 0.7) / 2;
-        ops = textOperator(bytes, x0, y0, width);
+        ops = textOperator(fontName, bytes, x0, y0, width);
     }
 
-    var resources = ownDictionary(doc, page, "Resources");
-    ownSubDictionary(doc, resources, "Font").put("CKStampF", pdfFont);
-    ownSubDictionary(doc, resources, "ExtGState").put("CKStampG", pdfState);
-
-    // Den bisherigen Inhalt in q ... Q einschliessen, dann der Stempel
-    var before = new Buffer();
-    before.writeLine("q");
-    var after = new Buffer();
-    after.writeLine("Q q /CKStampG gs " + fill);
-    after.writeLine(ops);
-    after.writeLine("Q");
-
-    var contents = doc.newArray();
-    contents.push(doc.addStream(before));
-    var old = page.get("Contents");
-    if (!isMissing(old)) {
-        if (old.isArray()) for (var k = 0; k < old.length; k++) contents.push(old.get(k));
-        else contents.push(old);
-    }
-    var stampStream = new Buffer();
-    stampStream.writeLine("Q q /CKStampG gs " + fill + " q " + cm + " cm");
-    stampStream.writeLine(ops);
-    stampStream.writeLine("Q Q");
-    contents.push(doc.addStream(stampStream));
-    page.put("Contents", contents);
+    appendContent(doc, page, "q /" + stateName + " gs " + fill + " " + cm.map(decimal).join(" ") + " cm\n" + ops + "Q");
     stamped++;
 }
 

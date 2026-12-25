@@ -18,7 +18,9 @@
 //
 // Abgeschnitten heisst entfernt (cut-lib.js): Die Raender stehen danach nicht
 // mehr in der Datei, bei separate auch nicht die Nachbarfelder. Gelingt das
-// nicht ganz, meldet das Skript "note cut-content-remains".
+// nicht ganz, meldet das Skript "note cut-content-remains". Formularfelder,
+// Stempel und Kommentare stehen danach fest auf dem Teil, zu dem sie gehoeren
+// (annot-lib.js).
 //
 // Ausgabe: Zeilen "note <kennung>" fuer Hinweise, zuletzt die Seitenzahl.
 
@@ -27,6 +29,7 @@ load(scriptArgs[0]);
 load(scriptArgs[0].replace(/lib\.js$/, "scrub-lib.js"));
 load(scriptArgs[0].replace(/lib\.js$/, "tree-lib.js"));
 load(scriptArgs[0].replace(/lib\.js$/, "cut-lib.js"));
+load(scriptArgs[0].replace(/lib\.js$/, "annot-lib.js"));
 
 var BOXES = ["MediaBox", "CropBox", "BleedBox", "TrimBox", "ArtBox"];
 
@@ -129,6 +132,10 @@ if (last < 1 || last > count) last = count;
 if (first > last) fail("Seitenbereich " + first + "-" + last + " liegt ausserhalb der " + count + " Seiten");
 
 for (var s = 0; s < count; s++) ownInherited(sources[s]);
+// Einzeldateien kennen weder Ebenen noch Anmerkungen der Quelle; in einer
+// gemeinsamen Datei bleiben Seiten ausserhalb des Bereichs, wie sie sind
+if (separate) prepareContent(doc, root, sources);
+else flattenPages(doc, root, sources, function (index) { return index + 1 >= first && index + 1 <= last; });
 
 var hasMargins = margins.top + margins.right + margins.bottom + margins.left > 0;
 var complete = true;

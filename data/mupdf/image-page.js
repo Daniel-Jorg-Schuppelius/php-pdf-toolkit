@@ -167,7 +167,7 @@ function addSheet(image, orientation, stretch, name) {
     var xobjects = out.newDictionary();
     xobjects.put("Im0", out.addImage(image));
     resources.put("XObject", xobjects);
-    var content = "q 1 0 0 1 " + x + " " + y + " cm " + uprightMatrix(orientation, w, h).join(" ") + " cm /Im0 Do Q";
+    var content = "q 1 0 0 1 " + decimal(x) + " " + decimal(y) + " cm " + uprightMatrix(orientation, w, h).map(decimal).join(" ") + " cm /Im0 Do Q";
     out.insertPage(-1, out.addPage([0, 0, sheet[0], sheet[1]], 0, resources, content));
     total++;
 }

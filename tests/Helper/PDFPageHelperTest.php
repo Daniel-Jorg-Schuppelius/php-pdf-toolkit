@@ -199,6 +199,34 @@ final class PDFPageHelperTest extends BaseTestCase {
         $this->assertFileDoesNotExist($this->workDir . '/x.pdf');
     }
 
+    /** Seiten teilen sich oft ein Ressourcen-Wörterbuch; ein zweiter Stempel darf den ersten nicht ändern */
+    public function test_a_second_stamp_leaves_the_first_alone(): void {
+        $once = $this->workDir . '/einmal.pdf';
+        $twice = $this->workDir . '/zweimal.pdf';
+        $this->assertSame(3, PDFPageHelper::stamp($this->source, $once, PDFPageHelper::STAMP_WATERMARK, 'Blass', ['opacity' => 0.2, 'angle' => 0]));
+        $this->assertSame(3, PDFPageHelper::stamp($once, $twice, PDFPageHelper::STAMP_WATERMARK, 'Kräftig', ['opacity' => 0.9, 'angle' => 0, 'position' => 'top-left']));
+
+        foreach ([1, 3] as $page) {
+            $states = PdfProbe::object($twice, "pages/$page/Resources/ExtGState");
+            preg_match_all('#\d+ 0 R#', $states, $references);
+            $this->assertCount(2, array_unique($references[0]), 'Jeder Stempel hat seine Deckkraft');
+            $this->assertStringContainsString('Blass', PdfProbe::pageText($twice, $page));
+            $this->assertStringContainsString('Kräftig', PdfProbe::pageText($twice, $page));
+        }
+    }
+
+    public function test_a_stamp_keeps_resources_with_digit_names(): void {
+        $source = PagesProbe::digitNames($this->workDir . '/ziffern.pdf');
+        $output = $this->workDir . '/gestempelt.pdf';
+
+        $this->assertSame(2, PDFPageHelper::stamp($source, $output, PDFPageHelper::STAMP_NUMBER, 'Blatt {n}'));
+
+        foreach ([1 => 'Bild eins', 2 => 'Bild zwei'] as $page => $text) {
+            $this->assertStringContainsString($text, PdfProbe::pageText($output, $page));
+            $this->assertStringContainsString("Blatt $page", PdfProbe::pageText($output, $page));
+        }
+    }
+
     public function test_extract_images_from_a_page_range(): void {
         if (trim((string) shell_exec('command -v pdfimages')) === '') {
             $this->markTestSkipped('pdfimages nicht verfügbar');

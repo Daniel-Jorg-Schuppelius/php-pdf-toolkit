@@ -12,10 +12,12 @@ declare(strict_types=1);
 
 namespace Tests\Writers;
 
-use PDFToolkit\Helper\PDFHelper;
+use PDFToolkit\Enums\PdfToolNote;
+use PDFToolkit\Helper\{PDFHelper, PDFOptimizeHelper, PDFPageExtrasHelper};
 use PDFToolkit\Writers\StationeryOverlayWriter;
 use TCPDF;
 use Tests\Contracts\BaseTestCase;
+use Tests\Helper\{ExtrasProbe, PagesProbe, PdfProbe};
 
 /**
  * Firmenbogen als Vektor-Overlay unter ein fertiges Inhalts-PDF.
@@ -127,6 +129,67 @@ final class StationeryOverlayWriterTest extends BaseTestCase {
 
         $this->assertNotNull($result);
         $this->assertStringStartsWith('%PDF', $result);
+    }
+
+    /**
+     * FPDI übernimmt nur den Seiteninhalt: Ausgefüllte Felder und Stempel
+     * fehlten, Ausgeblendetes wurde sichtbar - im Beleg wie im Bogen
+     * (Nachscan 25.12.2026 N6-05, N6-11).
+     */
+    public function test_fields_and_stamps_stay_and_hidden_layers_stay_hidden(): void {
+        if (!PDFPageExtrasHelper::isAvailable() || !PdfProbe::toolsAvailable()) {
+            $this->markTestSkipped('mutool oder poppler nicht verfügbar');
+        }
+        $content = ExtrasProbe::build($this->tempPath(), 2, true);
+        $stationery = ExtrasProbe::build($this->tempPath(), 1, true);
+        $out = $this->tempPath();
+
+        $this->assertTrue($this->writer->overlay($content, $out, $this->makePdf(['Briefbogen']), null, $notes));
+
+        $this->assertSame([PdfToolNote::HiddenLayersRemoved, PdfToolNote::AnnotationsFlattened], $notes);
+        foreach ([1, 2] as $page) {
+            foreach (['Seite', "Wert$page", "Stempel$page"] as $word) {
+                $from = ExtrasProbe::wordAt($content, $page, $word);
+                $to = ExtrasProbe::wordAt($out, $page, $word);
+                $this->assertNotNull($from);
+                $this->assertNotNull($to, "$word fehlt auf Seite $page");
+                $this->assertEqualsWithDelta($from[0], $to[0], 2.0);
+                $this->assertEqualsWithDelta($from[1], $to[1], 2.0);
+            }
+        }
+        $this->assertFalse(PagesProbe::carries($out, ExtrasProbe::HIDDEN));
+
+        // Hinweise nennt der Beleg, nicht der Bogen
+        $this->assertTrue($this->writer->overlay($this->makePdf(['Beleg']), $out, $stationery, null, $notes));
+        $this->assertSame([], $notes);
+        $this->assertNotNull(ExtrasProbe::wordAt($out, 1, 'Stempel1'));
+        $this->assertFalse(PagesProbe::carries($out, ExtrasProbe::HIDDEN));
+    }
+
+    /** Sonst ginge der Beleg ohne Briefkopf hinaus und gälte als gelungen */
+    public function test_a_named_stationery_that_is_missing_fails(): void {
+        $content = $this->makePdf(['Beleg']);
+        $out = $this->tempPath();
+
+        $this->assertFalse($this->writer->overlay($content, $out, '/nonexistent/bogen.pdf'));
+        $this->assertNull($this->writer->overlayToString($content, $this->makePdf(['Bogen']), '/nonexistent/folge.pdf'));
+        $this->assertFileDoesNotExist($out);
+    }
+
+    /** Der freie FPDI-Parser liest keine komprimierten Querverweise (PDF 1.5) */
+    public function test_compressed_cross_references_are_readable(): void {
+        $content = PagesProbe::withObjectStreams($this->makePdf(['Belegtext']), $this->tempPath());
+        $stationery = PagesProbe::withObjectStreams($this->makePdf(['Bogentext']), $this->tempPath());
+        if ($content === null || $stationery === null || !PDFOptimizeHelper::isCleanAvailable()) {
+            $this->markTestSkipped('qpdf oder mutool nicht verfügbar');
+        }
+
+        $result = $this->writer->overlayToString($content, $stationery);
+
+        $this->assertNotNull($result);
+        $text = $this->textOf($result);
+        $this->assertStringContainsString('Belegtext', $text);
+        $this->assertStringContainsString('Bogentext', $text);
     }
 
     /**

@@ -49,6 +49,17 @@ final class ImagePagesTest extends BaseTestCase {
         $this->assertSame([60, 120, 180], array_map(fn (int $page): int => $this->tone($output, $page), [1, 2, 3]));
     }
 
+    public function test_a_sheet_without_margin_is_not_blank(): void {
+        // Bei dieser Größe bleibt senkrecht ein Rundungsrest von 5.7e-14: So geschrieben verwirft
+        // der Betrachter die Lage, und das Blatt ist leer
+        $tiff = $this->tiff('lang.tiff', [['tone' => 60, 'width' => 100, 'height' => 2091]]);
+        $output = $this->dir . '/lang.pdf';
+
+        $this->assertSame(1, PDFPageHelper::imagesToPdf([$tiff], $output, 'a4', 0.0));
+
+        $this->assertSame(60, $this->tone($output, 1));
+    }
+
     public function test_tiff_pages_keep_their_place_between_other_images(): void {
         $photo = $this->dir . '/foto.png';
         $image = imagecreatetruecolor(200, 100);

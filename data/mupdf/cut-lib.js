@@ -35,14 +35,6 @@ var cutStarted = Date.now();
 // Hat cutPage() auf einer Seite etwas ausserhalb gefunden?
 var cutFound = false;
 
-function multiply(a, b) {
-    return [
-        a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3],
-        a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3],
-        a[4] * b[0] + a[5] * b[2] + b[4], a[4] * b[1] + a[5] * b[3] + b[5]
-    ];
-}
-
 function newBounds() {
     return [Infinity, Infinity, -Infinity, -Infinity];
 }
@@ -189,16 +181,6 @@ var PAINT_PATH = { "f": 1, "F": 1, "f*": 1, "B": 1, "B*": 1, "b": 1, "b*": 1, "S
 // Tiefer verschachtelt werden Formen nicht durchsucht
 var CUT_FORM_DEPTH = 8;
 
-// Kopie einer Form mit neuem Inhalt: Dieselbe Form kann woanders ganz zu sehen sein
-function formCopy(doc, form, buffer, resources) {
-    var dict = doc.newDictionary();
-    eachEntry(form, function (key, value) {
-        if (key !== "Length" && key !== "Filter" && key !== "DecodeParms" && key !== "Resources") dict.put(key, value);
-    });
-    if (resources !== null) dict.put("Resources", resources);
-    return doc.addStream(buffer, dict);
-}
-
 // Ressourcen einer Form ohne die, die ihr Inhalt nicht nennt; dasselbe Objekt,
 // wenn keine ueberzaehlig ist
 function slimResources(job, form, resources) {
@@ -229,14 +211,6 @@ function withForms(doc, resources, forms) {
     eachEntry(resources, function (kind, value) { if (kind !== "XObject") copy.put(kind, value); });
     copy.put("XObject", group);
     return copy;
-}
-
-function formMatrix(form) {
-    var matrix = form.get("Matrix");
-    if (isMissing(matrix) || !matrix.isArray() || matrix.length !== 6) return [1, 0, 0, 1, 0, 0];
-    var m = [];
-    for (var k = 0; k < 6; k++) m.push(matrix.get(k).valueOf());
-    return m;
 }
 
 // Nimmt aus einem Inhaltsstrom, was ganz ausserhalb von job.view (Nutzerraum)

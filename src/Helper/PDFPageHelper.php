@@ -145,9 +145,13 @@ final class PDFPageHelper {
      * @param float $gapMm Abstand zwischen den Seiten und zum Blattrand in Millimetern
      * @param string $orientation auto, portrait oder landscape
      * @param bool $frame Dünner Rahmen um jede belegte Zelle
+     * @param list<PdfToolNote>|null $notes Hinweise zum Ergebnis: Formularfelder, Stempel und
+     *        Kommentare stehen danach fest auf dem Blatt, ausgeblendete Ebenen fallen weg
+     * @param-out list<PdfToolNote> $notes
      * @return int|null Zahl der Blätter, null bei Fehler
      */
-    public static function nup(string $inputPath, string $outputPath, int $perSheet, string $sheet = 'a4', float $gapMm = 5.0, string $orientation = 'auto', bool $frame = false): ?int {
+    public static function nup(string $inputPath, string $outputPath, int $perSheet, string $sheet = 'a4', float $gapMm = 5.0, string $orientation = 'auto', bool $frame = false, ?array &$notes = null): ?int {
+        $notes = [];
         $sheet = strtolower($sheet);
         $orientation = strtolower($orientation);
         if (!in_array($perSheet, self::NUP_PER_SHEET, true)) {
@@ -167,7 +171,7 @@ final class PDFPageHelper {
             '[GAP-MM]' => number_format($gapMm, 2, '.', ''),
             '[ORIENTATION]' => $orientation,
             '[FRAME]' => $frame ? '1' : '0',
-        ]);
+        ], notes: $notes);
         if ($sheets === null || !File::exists($outputPath)) {
             return null;
         }
@@ -723,7 +727,7 @@ final class PDFPageHelper {
      * auf der Kopie verloere die vorhandenen Anhaenge, statt einen
      * hinzuzufuegen.
      */
-    private const NO_REWRITE_SCRIPTS = ['pdf-attach.js', 'pdf-check.js'];
+    private const NO_REWRITE_SCRIPTS = ['pdf-attach.js', 'pdf-check.js', 'page-extras.js'];
 
     /**
      * Die Eingabedatei eines Skriptaufrufs ([INPUT]); leer, wenn keine genannt ist.

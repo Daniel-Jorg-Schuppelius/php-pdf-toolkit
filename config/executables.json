@@ -567,6 +567,20 @@
                 "[SEQUENCE]"
             ]
         },
+        "mutool-page-extras": {
+            "path": "mutool",
+            "required": false,
+            "description": "MuPDF: Anmerkungen und ausgeblendete Ebenen ansehen oder fuer Werkzeuge vorbereiten, die nur den Seiteninhalt uebernehmen (data/mupdf/page-extras.js); [ACTION] inspect, content oder layers",
+            "package": "mupdf-tools",
+            "arguments": [
+                "run",
+                "[SCRIPT]",
+                "[LIB]",
+                "[INPUT]",
+                "[OUTPUT]",
+                "[ACTION]"
+            ]
+        },
         "mutool-page-nup": {
             "path": "mutool",
             "required": false,

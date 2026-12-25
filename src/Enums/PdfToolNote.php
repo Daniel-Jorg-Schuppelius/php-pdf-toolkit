@@ -31,12 +31,24 @@ enum PdfToolNote: string {
     /** Die Quelle ließ sich erst lesen, nachdem Ghostscript sie neu geschrieben hatte */
     case SourceRewritten = 'source-rewritten';
 
+    /** Formularfelder, Stempel und Kommentare stehen jetzt fest im Seiteninhalt */
+    case AnnotationsFlattened = 'annotations-flattened';
+
+    /** Formularfelder, Stempel oder Kommentare fehlen im Ergebnis */
+    case AnnotationsLost = 'annotations-lost';
+
+    /** Inhalte ausgeblendeter Ebenen sind nicht mehr in der Datei */
+    case HiddenLayersRemoved = 'hidden-layers-removed';
+
     public function description(): string {
         return match ($this) {
             self::SharedResources => 'Bilder und Formen entfernter Seiten können noch in der Datei stehen: Sie teilten sich ihre Ressourcen mit verbliebenen Seiten, und deren Inhalt war nicht auswertbar.',
             self::CutContentRemains => 'Abgeschnittener Inhalt ist nur ausgeblendet und kann noch in der Datei stehen. Wer die Datei bearbeitet, kann ihn wieder sichtbar machen.',
             self::DamagedSource => 'Die Datei ist beschädigt (zum Beispiel nicht vollständig heruntergeladen): Auf einzelnen Seiten können Inhalte fehlen. Bitte mit dem Original vergleichen.',
             self::SourceRewritten => 'Die Datei ließ sich erst nach einem Neuschreiben verarbeiten; Formularfelder, Ebenen oder Anhänge können dabei verloren gegangen sein.',
+            self::AnnotationsFlattened => 'Ausgefüllte Formularfelder, Stempel und Kommentare stehen jetzt fest auf der Seite und lassen sich nicht mehr ändern.',
+            self::AnnotationsLost => 'Formularfelder, Stempel oder Kommentare der Quelle ließen sich nicht übernehmen. Bitte mit dem Original vergleichen.',
+            self::HiddenLayersRemoved => 'Ausgeblendete Ebenen der Quelle wurden nicht übernommen.',
         };
     }
 }
