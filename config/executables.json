@@ -796,6 +796,21 @@
                 "[INPUT]"
             ]
         },
+        "qpdf-merge": {
+            "path": "qpdf",
+            "required": false,
+            "description": "qpdf: PDFs zusammenfuehren (PDFMergeHelper), Dokumenteigenschaften aus der ersten Datei; [FILES] je weiterer Datei Pfad und Seitenbereich. Erste Wahl, weil pdfunite Anmerkungen verliert; ohne qpdf uebernehmen pdfunite und pdftk",
+            "package": "qpdf",
+            "arguments": [
+                "[FIRST]",
+                "--pages",
+                ".",
+                "1-z",
+                "[FILES]",
+                "--",
+                "[OUTPUT]"
+            ]
+        },
         "pdfunite": {
             "path": "pdfunite",
             "required": false,

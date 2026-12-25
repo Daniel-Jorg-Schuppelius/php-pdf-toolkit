@@ -158,6 +158,7 @@ jobs:
             tests/Helper/PDFPageRemovalTest.php \
             tests/Helper/PDFPageExtrasTest.php \
             tests/Helper/PDFSplitHelperTest.php \
+            tests/Helper/PDFMergeHelperTest.php \
             tests/Writers/StationeryOverlayWriterTest.php \
             tests/Helper/PDFSecurityHelperTest.php \
             tests/Helper/PDFMetadataHelperTest.php \
