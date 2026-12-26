@@ -13,7 +13,7 @@ declare(strict_types=1);
 namespace PDFToolkit\Helper;
 
 use CommonToolkit\Helper\FileSystem\File;
-use CommonToolkit\Helper\Shell;
+use CommonToolkit\Helper\{Platform, Shell};
 use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Config\Config;
 use PDFToolkit\Entities\{PageBoxes, PageSize};
@@ -929,7 +929,7 @@ final class PDFHelper {
             return base64_encode($imageData);
         } finally {
             // Temporäre Datei aufräumen
-            if (str_starts_with($imagePath, sys_get_temp_dir())) {
+            if (str_starts_with($imagePath, Platform::getTempDirectory())) {
                 File::delete($imagePath);
             }
         }

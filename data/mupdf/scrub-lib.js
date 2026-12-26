@@ -791,8 +791,8 @@ function contentHits(buffer, resources) {
 }
 
 // Sammelt, was unter Ressourcen an Inhaltsstroemen haengt: Formen, Muster,
-// Zeichen einer Type3-Schrift, Masken. keep(xobject) = false laesst ein
-// XObject aus.
+// Zeichen einer Type3-Schrift, Masken (mask: true). keep(xobject) = false laesst
+// ein XObject aus.
 function collectContentStreams(resources, queue, doneResources, keep) {
     if (isMissing(resources) || !resources.isDictionary()) return;
     var id = objectKey(resources);
@@ -833,7 +833,7 @@ function collectContentStreams(resources, queue, doneResources, keep) {
             var mask = state.get("SMask");
             if (isMissing(mask) || !mask.isDictionary()) return;
             var group = mask.get("G");
-            if (!isMissing(group) && group.isStream()) queue.push({ stream: group, resources: resources });
+            if (!isMissing(group) && group.isStream()) queue.push({ stream: group, resources: resources, mask: true });
         });
     }
 }
@@ -958,6 +958,38 @@ function applyEdits(buffer, edits) {
         i++;
     }
     return result;
+}
+
+// Byte hinter "/Colors 0" ab from, oder -1
+function colorsZero(buffer, from, to) {
+    var key = "/Colors 0";
+    for (var i = from; i + key.length <= to; i++) {
+        var k = 0;
+        while (k < key.length && buffer[i + k] === key.charCodeAt(k)) k++;
+        if (k === key.length && (i + k >= to || isSpaceByte(buffer[i + k]) || isDelimiterByte(buffer[i + k]))) return i + k;
+    }
+    return -1;
+}
+
+// MuPDF bis 1.23 schreibt bei applyRedactions() jedes Inline-Bild neu. Nennt
+// dessen Vorfilter die Zahl der Farben nicht (Ghostscript laesst sie weg, wenn es
+// eine ist), steht danach "/Colors 0" da, und andere Programme zeigen das Bild
+// nicht mehr an, wo immer es auf der Seite steht.
+function repairInlineImages(doc, page) {
+    if (typeof doc.loadPage(0).getBounds === "function") return;
+    eachContentStream(doc, { list: [page] }, null, function (buffer, resources, write) {
+        if (colorsZero(buffer, 0, buffer.length) < 0) return;
+        var edits = [];
+        scanContent(buffer, function (op, start, end) {
+            if (op !== "BI") return;
+            // Das Woerterbuch endet vor den Bilddaten (ID)
+            var to = end;
+            while (to + 3 < buffer.length && !(isSpaceByte(buffer[to]) && buffer[to + 1] === 73 && buffer[to + 2] === 68 && isSpaceByte(buffer[to + 3]))) to++;
+            var at = colorsZero(buffer, end, to);
+            if (at > 0) edits.push({ start: at - 1, end: at, text: "1" });
+        });
+        if (edits.length > 0) write(applyEdits(buffer, edits));
+    });
 }
 
 // ------------------------------------------------------------ Durchlauf
@@ -1137,6 +1169,22 @@ function userRect(page, rect) {
     var user = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
     for (var i = 0; i < 4; i++) if (typeof user[i] !== "number" || isNaN(user[i])) return null;
     return user;
+}
+
+// Sichtbare Seite in den Koordinaten, in denen MuPDF sie zeichnet
+function viewOf(page) {
+    return typeof page.getBounds === "function" ? page.getBounds() : page.bound();
+}
+
+// Punkte der Anzeige je Einheit der Seite; view = ihr Rahmen laut MuPDF. Die
+// UserUnit rechnet es erst nach 1.19 in seine Koordinaten ein: Welche gilt, zeigt
+// die Groesse der Seite.
+function viewScale(page, view) {
+    var unit = lookup(page, "UserUnit");
+    var scale = isMissing(unit) || !(unit.valueOf() > 0) ? 1 : unit.valueOf();
+    var box = toRect(lookup(page, "MediaBox")) === null ? [0, 0, 612, 792] : visibleBox(page);
+    var ratio = (view[2] - view[0] + view[3] - view[1]) / (box[2] - box[0] + box[3] - box[1]);
+    return Math.abs(ratio - scale) < Math.abs(ratio - 1) ? scale : 1;
 }
 
 // Setzt /Rect der zuletzt angelegten Anmerkung

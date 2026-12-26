@@ -76,7 +76,7 @@ final class StationeryOverlayWriter {
         $written = $this->compose($contentPath, $firstPath, $followingPath, static function (Fpdi $pdf) use ($outputPath): bool {
             $pdf->Output($outputPath, 'F');
 
-            return is_file($outputPath) && filesize($outputPath) > 0;
+            return (File::trySize($outputPath) ?? 0) > 0;
         }, $notes);
 
         return $written === true;
@@ -115,7 +115,7 @@ final class StationeryOverlayWriter {
             return $this->overlayToString($contentPath, $firstPath, $followingPath, $notes);
         } finally {
             foreach ($temps as $path) {
-                @unlink($path);
+                File::tryDelete($path);
             }
         }
     }
@@ -284,14 +284,13 @@ final class StationeryOverlayWriter {
         // Exklusiv angelegt (0600, nicht vorhersagbar). FPDI erwartet die
         // .pdf-Endung nicht zwingend, TCPDF-Fehlermeldungen werden mit ihr aber lesbar.
         try {
-            $path = TempPath::file('stationery', 'pdf');
+            $path = File::createTemp($bytes, 'stationery_', 'pdf');
         } catch (Throwable $e) {
             $this->logError('Could not create a temporary file for the stationery overlay: ' . $e->getMessage());
 
             return null;
         }
         $temps[] = $path;
-        file_put_contents($path, $bytes);
 
         return $path;
     }

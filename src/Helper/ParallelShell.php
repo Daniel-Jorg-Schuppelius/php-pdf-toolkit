@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace PDFToolkit\Helper;
 
+use CommonToolkit\Helper\FileSystem\File;
 use CommonToolkit\Helper\Shell;
 
 /**
@@ -57,8 +58,8 @@ final class ParallelShell {
      * Zahl der nutzbaren CPU-Kerne (Fallback 4, wenn nicht ermittelbar).
      */
     public static function cpuCount(): int {
-        $cpuInfo = @file_get_contents('/proc/cpuinfo');
-        if (is_string($cpuInfo)) {
+        $cpuInfo = File::tryRead('/proc/cpuinfo');
+        if ($cpuInfo !== null) {
             $cores = preg_match_all('/^processor\s*:/m', $cpuInfo);
             if ($cores > 0) {
                 return $cores;

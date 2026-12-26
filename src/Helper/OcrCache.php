@@ -12,7 +12,9 @@ declare(strict_types=1);
 
 namespace PDFToolkit\Helper;
 
+use CommonToolkit\Enums\HashAlgorithm;
 use CommonToolkit\Helper\FileSystem\{File, Folder};
+use CommonToolkit\Helper\Platform;
 use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Config\Config;
 use Throwable;
@@ -96,18 +98,18 @@ final class OcrCache {
         }
 
         $file = self::path($pdfPath, $variant, $parameters);
-        if ($file === null || !is_file($file)) {
+        if ($file === null || !File::isFile($file)) {
             return null;
         }
 
         $ttl = self::ttl();
-        if ($ttl > 0 && (time() - (int) @filemtime($file)) > $ttl) {
-            @unlink($file);
+        if ($ttl > 0 && (time() - (File::tryModifiedTime($file) ?? 0)) > $ttl) {
+            File::tryDelete($file);
             return null;
         }
 
-        $text = @file_get_contents($file);
-        if ($text === false) {
+        $text = File::tryRead($file);
+        if ($text === null) {
             return null;
         }
 
@@ -153,15 +155,15 @@ final class OcrCache {
     public static function prune(): int {
         $ttl = self::ttl();
         $dir = self::directory();
-        if ($ttl === 0 || $dir === null || !is_dir($dir)) {
+        if ($ttl === 0 || $dir === null || !Folder::isDirectory($dir)) {
             return 0;
         }
 
         $removed = 0;
         $limit = time() - $ttl;
-        foreach (glob($dir . '/*.txt') ?: [] as $file) {
-            $mtime = @filemtime($file);
-            if ($mtime !== false && $mtime < $limit && @unlink($file)) {
+        foreach (Folder::findByPattern($dir, '*.txt') as $file) {
+            $mtime = File::tryModifiedTime($file);
+            if ($mtime !== null && $mtime < $limit && File::tryDelete($file)) {
                 $removed++;
             }
         }
@@ -174,13 +176,13 @@ final class OcrCache {
      */
     public static function clear(): int {
         $dir = self::directory();
-        if ($dir === null || !is_dir($dir)) {
+        if ($dir === null || !Folder::isDirectory($dir)) {
             return 0;
         }
 
         $removed = 0;
-        foreach (glob($dir . '/*.txt') ?: [] as $file) {
-            if (@unlink($file)) {
+        foreach (Folder::findByPattern($dir, '*.txt') as $file) {
+            if (File::tryDelete($file)) {
                 $removed++;
             }
         }
@@ -208,8 +210,12 @@ final class OcrCache {
             return null;
         }
 
-        $hash = @sha1_file($pdfPath);
-        if ($hash === false) {
+        if (!File::isFile($pdfPath)) {
+            return null;
+        }
+        try {
+            $hash = File::hash($pdfPath, HashAlgorithm::SHA1);
+        } catch (Throwable) {
             return null;
         }
 
@@ -247,7 +253,7 @@ final class OcrCache {
         }
 
         $configured = self::$configuredDirectory ?? (string) (Config::getInstance()->getConfig('PDFSettings', 'ocr_cache_dir') ?? '');
-        $dir = $configured !== '' ? rtrim($configured, '/') : sys_get_temp_dir() . '/' . self::DEFAULT_DIRECTORY;
+        $dir = $configured !== '' ? rtrim($configured, '/') : Platform::getTempDirectory() . '/' . self::DEFAULT_DIRECTORY;
 
         try {
             if (!Folder::exists($dir)) {

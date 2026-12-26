@@ -171,6 +171,36 @@ final class PDFCropRemovalTest extends BaseTestCase {
     }
 
     /**
+     * Ein Schnitt quer durch die Zeilen: Ein großer Buchstabe ragt weit über die
+     * Kante, daneben enden Zeilen in kleiner Schrift. Jede behält nur den
+     * Buchstaben, den die Kante trifft.
+     */
+    public function test_letters_beside_a_protruding_one_go_as_well(): void {
+        $lines = 'BT /F1 60 Tf 280 600 Td (W) Tj ET ';
+        $expected = [];
+        foreach (range(0, 4) as $row) {
+            // Courier 10 Punkt: 6 Punkt je Buchstabe; in der letzten Zeile beginnt einer genau an der Kante
+            $lines .= sprintf('BT /F1 10 Tf %d %d Td (%s) Tj ET ', 200 + $row, 500 - 14 * $row, str_repeat('abcdefghij', 5));
+            $expected[] = substr(str_repeat('abcdefghij', 5), 0, (int) ceil((300 - 200 - $row) / 6));
+        }
+        $source = PagesProbe::write($this->dir . '/quer.pdf', [
+            1 => '<< /Type /Catalog /Pages 2 0 R >>',
+            2 => '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            3 => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /CropBox [0 0 300 800] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+            4 => PagesProbe::stream('', $lines),
+            5 => '<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>',
+        ]);
+        $output = $this->dir . '/schmal.pdf';
+
+        $this->assertSame(1, PDFCropHelper::removeHiddenContent($source, $output, $notes));
+
+        if ($this->assertCompleteOrNoted($notes)) {
+            // pdftotext liest die ganze MediaBox, auch was abgeschnitten ist
+            $this->assertSame(['W', ...$expected], preg_split('/\s+/', trim(PdfProbe::pageText($output, 1))));
+        }
+    }
+
+    /**
      * Viele Erzeuger legen die ganze Seite in eine Form, oft in eine zweite
      * verschachtelt: Auch dort bleibt nichts vom Nachbarfeld, weder Linien noch
      * Auszeichnungen oder ungenutzte Ressourcen.

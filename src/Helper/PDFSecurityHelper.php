@@ -287,15 +287,12 @@ final class PDFSecurityHelper {
      * Eigener Ordner (0700) für die Passwortdateien eines Aufrufs.
      */
     private static function secretDir(): ?string {
-        $dir = sys_get_temp_dir() . '/pdfprotect_' . bin2hex(random_bytes(8));
         try {
-            Folder::create($dir, 0700);
+            return Folder::createTemp('pdfprotect_');
         } catch (\Throwable $e) {
             self::logError('Konnte Ordner für Passwortdateien nicht anlegen: ' . $e->getMessage());
             return null;
         }
-
-        return $dir;
     }
 
     /**

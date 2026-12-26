@@ -12,7 +12,7 @@ declare(strict_types=1);
 
 namespace PDFToolkit\Helper;
 
-use CommonToolkit\Helper\FileSystem\Folder;
+use CommonToolkit\Helper\FileSystem\{File, Folder};
 use ERRORToolkit\Traits\ErrorLog;
 
 /**
@@ -71,7 +71,7 @@ final class FontDataHelper {
             return false;
         }
 
-        return glob($dir . '/*.json') !== [];
+        return Folder::findByPattern($dir, '*.json') !== [];
     }
 
     /**
@@ -90,7 +90,7 @@ final class FontDataHelper {
             return false;
         }
 
-        return is_readable(self::getActiveFontPath() . '/' . self::GROUP_CORE . '/' . self::PROBE_FONT);
+        return File::isReadable(self::getActiveFontPath() . '/' . self::GROUP_CORE . '/' . self::PROBE_FONT);
     }
 
     /**

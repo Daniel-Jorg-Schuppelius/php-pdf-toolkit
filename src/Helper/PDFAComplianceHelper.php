@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace PDFToolkit\Helper;
 
+use CommonToolkit\Helper\Data\JsonHelper;
 use CommonToolkit\Helper\FileSystem\{File, Folder};
 use CommonToolkit\Helper\{Platform, Shell};
 use ERRORToolkit\Traits\ErrorLog;
@@ -309,7 +310,7 @@ final class PDFAComplianceHelper {
                 }
                 $depth--;
                 if ($depth === 0 && $start !== null) {
-                    $decoded = json_decode(substr($stream, $start, $i - $start + 1), true);
+                    $decoded = JsonHelper::tryDecode(substr($stream, $start, $i - $start + 1));
                     if (is_array($decoded)) {
                         $documents[] = $decoded;
                     }
@@ -343,7 +344,7 @@ final class PDFAComplianceHelper {
 
             return null;
         }
-        $report = json_decode($result->output, true);
+        $report = JsonHelper::tryDecode($result->output);
         if (!is_array($report)) {
             self::logError('veraPDF lieferte kein JSON', ['path' => $pdfPath, 'stderr' => self::tail($result->errorOutput)]);
 
@@ -372,10 +373,10 @@ final class PDFAComplianceHelper {
         Folder::create($workDir, 0700);
         try {
             $script = $workDir . '/steps.json';
-            File::write($script, json_encode([
+            File::write($script, JsonHelper::encode([
                 ['tool' => 'doc_open', 'args' => ['path' => $realPath]],
                 ['tool' => 'pdfa_verify', 'args' => ['doc' => 1, 'level' => $level]],
-            ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+            ], JSON_UNESCAPED_SLASHES));
 
             $command = self::commandArguments(self::EXECUTABLE_PDFCRAFT, [
                 '[SCRIPT]' => $script,

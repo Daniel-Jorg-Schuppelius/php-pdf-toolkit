@@ -153,6 +153,7 @@ jobs:
           PATH="$PWD/.mupdf-alt/bin-$version:$PATH" vendor/bin/phpunit \
             tests/Helper/PDFCropHelperGridTest.php \
             tests/Helper/PDFCropRemovalTest.php \
+            tests/Helper/PDFCropImagesTest.php \
             tests/Helper/ImagePagesTest.php \
             tests/Helper/PDFPageHelperTest.php \
             tests/Helper/PDFPageRemovalTest.php \
@@ -168,7 +169,10 @@ jobs:
             tests/Helper/PDFAttachmentHelperTest.php \
             tests/Helper/PDFSanitizeHelperTest.php \
             tests/Helper/PDFSanitizeDocumentTest.php \
-            tests/Helper/PDFRedactHelperTest.php
+            tests/Helper/PDFRedactHelperTest.php \
+            tests/Helper/PDFRedactSpellingTest.php \
+            tests/Helper/PDFRedactLineBreakTest.php \
+            tests/Helper/PDFRedactImagesTest.php
         done
 
   # Geheimnis-Suche: gitleaks prueft die Commits, die ein Push bzw. Pull Request

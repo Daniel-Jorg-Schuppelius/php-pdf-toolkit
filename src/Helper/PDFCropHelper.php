@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace PDFToolkit\Helper;
 
+use CommonToolkit\Helper\Data\NumberHelper;
 use CommonToolkit\Helper\FileSystem\{File, Folder};
 use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Config\Config;
@@ -26,6 +27,14 @@ use PDFToolkit\Enums\PdfToolNote;
 final class PDFCropHelper {
     use ErrorLog;
 
+    /** Ghostscript-Schalter: Bilder verlustfrei packen statt als JPEG */
+    private const LOSSLESS_IMAGES = [
+        '-dAutoFilterColorImages=false',
+        '-dAutoFilterGrayImages=false',
+        '-dColorImageFilter=/FlateEncode',
+        '-dGrayImageFilter=/FlateEncode',
+    ];
+
     /**
      * Schneidet eine PDF-Seite auf einen definierten Bereich zu.
      *
@@ -35,7 +44,8 @@ final class PDFCropHelper {
      *
      * Abgeschnittener Text ist danach weg, ein Bild bleibt ganz in der Datei
      * (auch der abgeschnittene Teil eines Scans). Wer das Ergebnis weitergibt,
-     * ruft danach {@see removeHiddenContent()} auf.
+     * ruft danach {@see removeHiddenContent()} auf, und zwar vor dem Skalieren
+     * ({@see resizeToFit()}): Danach endet die Seite nicht mehr an der Kante.
      *
      * @param string $inputPath Pfad zur Quell-PDF
      * @param string $outputPath Pfad zur Ziel-PDF
@@ -68,8 +78,8 @@ final class PDFCropHelper {
         // PostScript-Befehl für PageOffset
         $postscript = sprintf(
             '<</PageOffset [%s %s]>> setpagedevice',
-            number_format(-$x, 2, '.', ''),
-            number_format(-$y, 2, '.', '')
+            NumberHelper::toUSFormat(-$x),
+            NumberHelper::toUSFormat(-$y)
         );
 
         // Seitenauswahl aufbauen (leere Platzhalter werden vom CommandBuilder übersprungen)
@@ -79,8 +89,8 @@ final class PDFCropHelper {
         $output = [];
         $returnCode = 0;
         $ok = ConfinedTool::execute('gs-crop', [
-            '[WIDTH]' => number_format($width, 2, '.', ''),
-            '[HEIGHT]' => number_format($height, 2, '.', ''),
+            '[WIDTH]' => NumberHelper::toUSFormat($width),
+            '[HEIGHT]' => NumberHelper::toUSFormat($height),
             '[FIRST-PAGE]' => $firstPage,
             '[LAST-PAGE]' => $lastPage,
             '[OUTPUT]' => $outputPath,
@@ -381,9 +391,12 @@ final class PDFCropHelper {
      * @param string $outputPath Pfad zur Ziel-PDF
      * @param float $widthPt Zielbreite in PDF-Punkten
      * @param float $heightPt Zielhöhe in PDF-Punkten
+     * @param bool $lossless Bilder ohne Verlust packen. Ghostscript macht sonst
+     *                       aus verlustfreien Bildern JPEGs; JPEGs reicht es so
+     *                       oder so unverändert durch.
      * @return bool true bei Erfolg
      */
-    public static function resizeToFit(string $inputPath, string $outputPath, float $widthPt, float $heightPt): bool {
+    public static function resizeToFit(string $inputPath, string $outputPath, float $widthPt, float $heightPt, bool $lossless = false): bool {
         if (!PDFHelper::isValidPdf($inputPath)) {
             self::logError('Ungültige PDF-Datei', ['path' => $inputPath]);
             return false;
@@ -398,8 +411,9 @@ final class PDFCropHelper {
         $output = [];
         $returnCode = 0;
         $ok = ConfinedTool::execute('gs-resize', [
-            '[WIDTH]' => number_format($widthPt, 2, '.', ''),
-            '[HEIGHT]' => number_format($heightPt, 2, '.', ''),
+            '[WIDTH]' => NumberHelper::toUSFormat($widthPt),
+            '[HEIGHT]' => NumberHelper::toUSFormat($heightPt),
+            '[IMAGE-FILTERS]' => $lossless ? self::LOSSLESS_IMAGES : '',
             '[OUTPUT]' => $outputPath,
             '[INPUT]' => $inputPath,
         ], $output, $returnCode, ToolTimeout::forSize($inputPath));
@@ -448,9 +462,10 @@ final class PDFCropHelper {
      * @param string $outputPath Pfad zur Ziel-PDF
      * @param float $widthPt Zielbreite in PDF-Punkten
      * @param float $heightPt Zielhöhe in PDF-Punkten
+     * @param bool $lossless Bilder ohne Verlust packen, siehe {@see resizeToFit()}
      * @return bool true bei Erfolg
      */
-    public static function resizeToFitCentered(string $inputPath, string $outputPath, float $widthPt, float $heightPt): bool {
+    public static function resizeToFitCentered(string $inputPath, string $outputPath, float $widthPt, float $heightPt, bool $lossless = false): bool {
         if (!PDFHelper::isValidPdf($inputPath)) {
             self::logError('Ungültige PDF-Datei', ['path' => $inputPath]);
             return false;
@@ -477,7 +492,7 @@ final class PDFCropHelper {
         }
 
         try {
-            if (!self::resizeToFit($inputPath, $outputPath, $widthPt, $heightPt)) {
+            if (!self::resizeToFit($inputPath, $outputPath, $widthPt, $heightPt, $lossless)) {
                 return false;
             }
 
@@ -669,10 +684,10 @@ final class PDFCropHelper {
             '[COLUMNS]' => (string) $columns,
             '[FIRST-PAGE]' => (string) max(1, $firstPage),
             '[LAST-PAGE]' => (string) max(0, $lastPage),
-            '[MARGIN-TOP]' => number_format(max(0.0, (float) $mTop), 2, '.', ''),
-            '[MARGIN-RIGHT]' => number_format(max(0.0, (float) $mRight), 2, '.', ''),
-            '[MARGIN-BOTTOM]' => number_format(max(0.0, (float) $mBottom), 2, '.', ''),
-            '[MARGIN-LEFT]' => number_format(max(0.0, (float) $mLeft), 2, '.', ''),
+            '[MARGIN-TOP]' => NumberHelper::toUSFormat(max(0.0, (float) $mTop)),
+            '[MARGIN-RIGHT]' => NumberHelper::toUSFormat(max(0.0, (float) $mRight)),
+            '[MARGIN-BOTTOM]' => NumberHelper::toUSFormat(max(0.0, (float) $mBottom)),
+            '[MARGIN-LEFT]' => NumberHelper::toUSFormat(max(0.0, (float) $mLeft)),
             '[LAYOUT]' => $separate ? 'separate' : 'single',
         ], notes: $notes);
         if ($pages === null) {
@@ -696,8 +711,11 @@ final class PDFCropHelper {
      * Hälften) nimmt abgeschnittenen Text heraus, lässt ein Bild aber ganz in
      * der Datei: Bei einem Scan steht die andere Hälfte weiter darin.
      *
-     * Bilder an der Schnittkante werden neu gepackt; aus einem JPEG wird ein
-     * verlustfreies, größeres Bild. Was in den Ausschnitt hineinragt, bleibt.
+     * Bilder enden danach an der Schnittkante. Sie werden dafür neu gepackt;
+     * aus einem JPEG wird ein verlustfreies, meist größeres Bild. Buchstaben,
+     * die in den Ausschnitt hineinragen, bleiben ganz. Bilder, die sich so nicht
+     * schneiden lassen (in Füllmustern, schräg liegende, mit einer Farbe als
+     * Maske), bleiben und stehen im Hinweis.
      *
      * @param list<PdfToolNote>|null $notes {@see PdfToolNote::CutContentRemains}, wenn etwas stehen blieb
      * @param-out list<PdfToolNote> $notes

@@ -126,7 +126,7 @@ final class WkhtmltopdfWriter implements PDFWriterInterface {
         $tempOutput = TempPath::file('pdf', 'pdf');
 
         if (!$this->createPdf($content, $tempOutput, $options)) {
-            @unlink($tempOutput);
+            File::tryDelete($tempOutput);
             return null;
         }
 

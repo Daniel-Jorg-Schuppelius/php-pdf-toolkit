@@ -203,7 +203,7 @@ final class PDFPageHelper {
             '[OUTPUT]' => $outputPath,
             '[PER-SHEET]' => (string) $perSheet,
             '[SHEET]' => $sheet,
-            '[GAP-MM]' => number_format($gapMm, 2, '.', ''),
+            '[GAP-MM]' => NumberHelper::toUSFormat($gapMm),
             '[ORIENTATION]' => $orientation,
             '[FRAME]' => $frame ? '1' : '0',
         ], notes: $notes);
@@ -300,10 +300,10 @@ final class PDFPageHelper {
                 '[MODE]' => $mode,
                 '[TEXT-FILE]' => $textFile,
                 '[POSITION]' => $position,
-                '[SIZE]' => number_format($size, 2, '.', ''),
+                '[SIZE]' => NumberHelper::toUSFormat($size),
                 '[MARGIN-MM]' => NumberHelper::toUSFormat($marginMm),
-                '[ANGLE]' => number_format($angle, 2, '.', ''),
-                '[OPACITY]' => number_format($opacity, 3, '.', ''),
+                '[ANGLE]' => NumberHelper::toUSFormat($angle),
+                '[OPACITY]' => NumberHelper::toUSFormat($opacity, 3),
                 '[COLOR]' => $color,
                 '[FIRST-PAGE]' => (string) $firstPage,
                 '[START]' => (string) $start,
@@ -415,7 +415,7 @@ final class PDFPageHelper {
         $effectiveDpi = (int) max(1, floor($effectiveDpi));
 
         // Ohne Schwellwert rastert pngmono Grauwerte zu Punktmustern
-        $postscript = sprintf('{%s lt {0} {1} ifelse} settransfer', number_format($threshold, 3, '.', ''));
+        $postscript = sprintf('{%s lt {0} {1} ifelse} settransfer', NumberHelper::toUSFormat($threshold, 3));
 
         $workDir = TempPath::directory('pdf-mono');
         try {
