@@ -48,11 +48,39 @@ class TesseractReaderDeskewTest extends BaseTestCase {
     }
 
     /**
-     * Weisses Bild mit kraeftigen waagerechten Textbalken, um $angle Grad gedreht.
+     * Neben weissen Ecken haelt Tesseract das graue Papier eines Fotos fuer
+     * schwarz: dunkle Seiten bekommen Ecken in ihrem eigenen Grauton.
      */
-    private function createLinesImage(float $angle): string {
+    public function test_ecken_eines_dunklen_fotos_werden_grau_die_eines_scans_weiss(): void {
+        $config = Config::getInstance();
+        if (!function_exists('imagecreatetruecolor') || !$config->isExecutableAvailable('mogrify-deskew') || !$config->isExecutableAvailable('imagemagick-brightness')) {
+            $this->markTestSkipped('GD oder ImageMagick nicht verfuegbar');
+        }
+
+        $photo = $this->createLinesImage(3.0, 110);
+        $scan = $this->createLinesImage(3.0);
+        $this->assertTrue(TesseractReader::deskewPageImages($config, [$photo, $scan]));
+
+        $this->assertEqualsWithDelta(100, $this->cornerBrightness($photo), 15, 'Ecke im Grauton des Papiers');
+        $this->assertSame(255, $this->cornerBrightness($scan));
+        $this->assertSame([], glob(dirname($photo) . '/pdftk-deskew-*.mean') ?: [], 'Messdateien bleiben nicht liegen');
+    }
+
+    private function cornerBrightness(string $png): int {
+        $image = imagecreatefrompng($png);
+        $this->assertNotFalse($image);
+
+        return imagecolorsforindex($image, (int) imagecolorat($image, 0, 0))['red'];
+    }
+
+    /**
+     * Bild mit kraeftigen waagerechten Textbalken, um $angle Grad gedreht.
+     *
+     * @param int<0, 255> $paper Helligkeit des Papiers
+     */
+    private function createLinesImage(float $angle, int $paper = 255): string {
         $image = imagecreatetruecolor(1600, 1200);
-        $white = (int) imagecolorallocate($image, 255, 255, 255);
+        $white = (int) imagecolorallocate($image, $paper, $paper, $paper);
         $black = (int) imagecolorallocate($image, 0, 0, 0);
         imagefilledrectangle($image, 0, 0, 1599, 1199, $white);
         for ($line = 0; $line < 14; $line++) {

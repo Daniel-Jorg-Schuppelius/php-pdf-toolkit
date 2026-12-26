@@ -57,6 +57,16 @@ final class TesseractReader implements PDFReaderInterface {
      */
     public const IMAGE_DESKEW_MIN_ANGLE = 0.5;
 
+    /**
+     * Seiten unter dieser mittleren Helligkeit (0 bis 1) bekommen beim Geraderichten
+     * Ecken in ihrem eigenen Grauton statt in Weiß. Neben Weiß hält Tesseract das
+     * graue Papier eines Fotos für schwarz: ein um 3 Grad schiefes Blatt blieb bis
+     * 65 % Helligkeit fast immer ohne ein einziges Zeichen, mit Ecken im Grauton
+     * wurde es bei jeder Helligkeit gelesen (Messung 26.12.2026). Scans liegen
+     * darüber und werden behandelt wie bisher.
+     */
+    public const WHITE_CORNER_MIN_BRIGHTNESS = 0.75;
+
     /** Ordner der mitgelieferten ImageMagick-Policy (config/imagemagick/policy.xml). */
     public const IMAGEMAGICK_POLICY_DIR = __DIR__ . '/../../config/imagemagick';
 
@@ -458,9 +468,10 @@ final class TesseractReader implements PDFReaderInterface {
     public static function deskewPageImages(Config $config, array $pages, bool $denoise = false): bool {
         $configKey = $denoise ? 'mogrify-deskew-denoise' : 'mogrify-deskew';
 
+        $colors = self::cornerColors($config, $pages);
         $commands = [];
         foreach ($pages as $page) {
-            $command = $config->buildCommand($configKey, ['[IMAGE]' => $page]);
+            $command = $config->buildCommand($configKey, ['[IMAGE]' => $page, '[BACKGROUND]' => $colors[$page] ?? 'white']);
             if ($command === null) {
                 return true; // mogrify nicht verfügbar -> Vorverarbeitung überspringen
             }
@@ -481,6 +492,44 @@ final class TesseractReader implements PDFReaderInterface {
         }
 
         return $usable;
+    }
+
+    /**
+     * Eckfarbe je dunkler Seite ({@see WHITE_CORNER_MIN_BRIGHTNESS}): ihr mittlerer
+     * Grauton. Seiten ohne Eintrag - helle und solche, deren Helligkeit nicht
+     * messbar war - bekommen weiße Ecken.
+     *
+     * @param string[] $pages
+     * @return array<string, string> Seite => Farbe
+     */
+    private static function cornerColors(Config $config, array $pages): array {
+        $commands = [];
+        foreach ($pages as $page) {
+            $command = $config->buildCommand('imagemagick-brightness', [
+                '[IMAGE]' => $page,
+                '[FORMAT]' => '%[fx:mean]',
+                '[OUTPUT]' => $page . '.mean',
+            ]);
+            if ($command === null) {
+                return [];
+            }
+            $commands[$page] = self::imageMagickPolicyPrefix() . $command . ' 2>/dev/null';
+        }
+
+        $returnCodes = ParallelShell::run($commands, null, ToolTimeout::PAGE);
+        $colors = [];
+        foreach ($pages as $page) {
+            $file = $page . '.mean';
+            $brightness = ($returnCodes[$page] ?? -1) === 0 ? trim(File::tryRead($file) ?? '') : '';
+            if (File::exists($file)) {
+                File::delete($file);
+            }
+            if (is_numeric($brightness) && (float) $brightness < self::WHITE_CORNER_MIN_BRIGHTNESS) {
+                $colors[$page] = sprintf('#%1$02x%1$02x%1$02x', (int) round((float) $brightness * 255));
+            }
+        }
+
+        return $colors;
     }
 
     /**

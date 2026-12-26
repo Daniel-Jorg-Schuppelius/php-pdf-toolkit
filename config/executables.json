@@ -239,6 +239,8 @@
             "description": "ImageMagick Deskew (Schräglagen-Korrektur) für Scan-Vorverarbeitung",
             "package": "imagemagick",
             "arguments": [
+                "-background",
+                "[BACKGROUND]",
                 "-deskew",
                 "40%",
                 "[IMAGE]"
@@ -258,12 +260,34 @@
                 "info:"
             ]
         },
+        "imagemagick-brightness": {
+            "path": "convert",
+            "required": false,
+            "description": "ImageMagick: mittlere Helligkeit eines Seitenbildes (0 bis 1) in eine Datei schreiben - danach richtet sich die Eckfarbe beim Geraderichten",
+            "package": "imagemagick",
+            "arguments": [
+                "[IMAGE]",
+                "-background",
+                "white",
+                "-alpha",
+                "remove",
+                "-alpha",
+                "off",
+                "-colorspace",
+                "Gray",
+                "-format",
+                "[FORMAT]",
+                "info:[OUTPUT]"
+            ]
+        },
         "mogrify-deskew-denoise": {
             "path": "mogrify",
             "required": false,
             "description": "ImageMagick Deskew + Graustufen + Despeckle (opt-in Entrauschung für körnige Scans)",
             "package": "imagemagick",
             "arguments": [
+                "-background",
+                "[BACKGROUND]",
                 "-deskew",
                 "40%",
                 "-colorspace",
