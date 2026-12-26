@@ -117,12 +117,12 @@ final class TesseractDataHelper {
     /** Ohne diese vier Dateien gibt es keine PDF-, Text-, hOCR- oder TSV-Ausgabe. */
     private const REQUIRED_CONFIGS = ['configs/pdf', 'configs/txt', 'configs/hocr', 'configs/tsv'];
 
-    /** Uebliche Orte der System-Sprachdaten (Debian/Ubuntu, Quelle, Homebrew). */
+    /** Uebliche Orte der System-Sprachdaten (Debian/Ubuntu, Quelle, Homebrew): Ordner und Muster darin. */
     private const SYSTEM_DATA_PATHS = [
-        '/usr/share/tesseract-ocr/*/tessdata',
-        '/usr/share/tessdata',
-        '/usr/local/share/tessdata',
-        '/opt/homebrew/share/tessdata',
+        ['/usr/share/tesseract-ocr', '*/tessdata'],
+        ['/usr/share', 'tessdata'],
+        ['/usr/local/share', 'tessdata'],
+        ['/opt/homebrew/share', 'tessdata'],
     ];
 
     /**
@@ -644,9 +644,8 @@ final class TesseractDataHelper {
             return rtrim($env, '/');
         }
 
-        foreach (self::SYSTEM_DATA_PATHS as $pattern) {
-            // @phpstan-ignore commonToolkit.preferHelper (Platzhalter mitten im Pfad, Folder::findByPattern() kennt sie nur am Ende)
-            $matches = glob($pattern, GLOB_ONLYDIR) ?: [];
+        foreach (self::SYSTEM_DATA_PATHS as [$base, $pattern]) {
+            $matches = Folder::exists($base) ? Folder::findByPattern($base, $pattern) : [];
             rsort($matches, SORT_NATURAL);
             foreach ($matches as $dir) {
                 if (File::exists($dir . '/configs/pdf')) {
