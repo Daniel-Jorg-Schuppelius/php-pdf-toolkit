@@ -60,8 +60,9 @@
 // (redact-lib.js). Schraffuren aus winzigen Bildern zaehlen nicht.
 //
 // Gespeichert wird als neue Datei ohne Nachtrag, unbenutzte Objekte fallen
-// weg. Bilder: nur die Pixel unter dem Rechteck werden geschwaerzt (Methode 2),
-// Vektorgrafik bleibt (MuPDF kennt dafuer erst ab 1.24 eine Methode).
+// weg. Bilder: nur die Pixel unter dem Rechteck werden geschwaerzt (Methode 2; mit
+// Maske in 1.19 einzeln, eraseMaskedImages() in redact-lib.js), Vektorgrafik bleibt
+// (MuPDF kennt dafuer erst ab 1.24 eine Methode).
 //
 // Mit Begriffen darf die Datei ohne Rechteck kommen: Der Begriff steht dann
 // nur ausserhalb des Seitentexts (Metadaten, Lesezeichen, Anhang ...). Steht
@@ -507,8 +508,9 @@ for (var p = 0; p < pages.length; p++) {
         var user = userRect(doc.findPage(number - 1), rects[r]);
         if (user !== null) placeRedaction(doc, doc.findPage(number - 1), user);
     }
-    // true = schwarze Flaeche zeichnen, 2 = Bildpixel unter der Flaeche entfernen
-    pdfPage.applyRedactions(true, 2);
+    // true = schwarze Flaeche zeichnen; 2 = Bildpixel unter der Flaeche entfernen,
+    // 0 = Bilder lassen
+    pdfPage.applyRedactions(true, eraseMaskedImages(doc, number - 1, rects) ? 0 : 2);
     repairInlineImages(doc, doc.findPage(number - 1));
     if (textRemains(before, countLetters(number - 1, rects))) reject("Text unter der Schwaerzung laesst sich nicht entfernen (Seite " + number + "): content@page:" + number);
 }

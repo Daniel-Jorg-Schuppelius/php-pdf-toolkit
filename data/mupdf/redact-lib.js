@@ -1,15 +1,19 @@
 // Bilder, mit denen die Schwaerzung von MuPDF nicht zurechtkommt (nach lib.js,
 // scrub-lib.js, tree-lib.js und cut-lib.js laden).
 //
-// Fuellmuster: MuPDF schwaerzt, was der Inhaltsstrom der Seite und ihrer Formen zeichnet. Ein
-// Kachelmuster (PatternType 1) nimmt es unveraendert mit: Die schwarze Flaeche deckt
-// ein Bild darin nur zu, in der Datei steht es weiter ganz (gemessen 1.19 bis 1.27).
+// Fuellmuster: MuPDF schwaerzt, was der Inhaltsstrom der Seite und ihrer Formen
+// zeichnet. Ein Kachelmuster (PatternType 1) nimmt es unveraendert mit: Die schwarze
+// Flaeche deckt ein Bild darin nur zu, in der Datei steht es weiter ganz (gemessen
+// 1.19 bis 1.27).
 //
 // Wo ein Muster zu sehen ist, weiss nur MuPDF selbst: Flaeche, Umriss und Schrift
 // koennen es tragen. Gemessen wird an einem zweiten Exemplar der Datei, in dem jedes
 // Muster statt seines Inhalts eine Marke zeichnet. Der naheliegende Weg ueber
 // beginTile des Geraets scheidet aus: Jeder Aufruf belegt einen Platz, den MuPDF
 // nicht freigibt, nach gut 60 stuerzt mutool ab (1.17 bis 1.27).
+//
+// Masken: MuPDF 1.19 verliert beim Schwaerzen die Maske eines Bildes, es deckt danach
+// seine ganze Flaeche zu. eraseMaskedImages() schneidet Bild und Maske dort einzeln.
 
 // Ein so kleines Bild (Bildpunkte je Seite), das eine Flaeche so oft fuellt, ist eine
 // Schraffur, wie sie Windows fuer schattierte Tabellenzellen schreibt, kein Inhalt
@@ -55,7 +59,8 @@ function everywhere() {
 }
 
 // Was eine Seite zeichnet:
-//   images - { box, pixels }: Rahmen und Bildpunkte der laengeren Seite
+//   images - { box, pixels, clip }: Rahmen, Bildpunkte der laengeren Seite; clip = nur
+//            als Ausschnitt benutzt, etwa die Maske eines Bildes
 //   uses   - { pattern, ctm, area }: Nummer des Musters aus der Marke, seine Lage und
 //            der Rahmen der Flaeche, die es fuellt
 function drawnContent(doc, index) {
@@ -105,8 +110,11 @@ function drawnContent(doc, index) {
         var extra = 5 * width * Math.max(Math.abs(ctm[0]) + Math.abs(ctm[2]), Math.abs(ctm[1]) + Math.abs(ctm[3]));
         return [bounds[0] - extra, bounds[1] - extra, bounds[2] + extra, bounds[3] + extra];
     }
+    function add(object, ctm, clip) {
+        result.images.push({ box: rectBounds([0, 0, 1, 1], ctm), pixels: Math.max(object.getWidth(), object.getHeight()), clip: clip });
+    }
     function image(object, ctm) {
-        result.images.push({ box: rectBounds([0, 0, 1, 1], ctm), pixels: Math.max(object.getWidth(), object.getHeight()) });
+        add(object, ctm, false);
     }
     var device = {
         fillPath: function (path, evenOdd, ctm) {
@@ -116,7 +124,7 @@ function drawnContent(doc, index) {
         },
         fillImage: image,
         fillImageMask: image,
-        clipImageMask: function (object, ctm) { image(object, ctm); clip(rectBounds([0, 0, 1, 1], ctm)); },
+        clipImageMask: function (object, ctm) { add(object, ctm, true); clip(rectBounds([0, 0, 1, 1], ctm)); },
         clipPath: function (path, evenOdd, ctm) { clip(pathBounds(path, ctm)); },
         clipStrokePath: function (path, stroke, ctm) { clip(widened(pathBounds(path, ctm), stroke, ctm)); },
         clipText: function (text, ctm) { clip(textBounds(text, ctm)); },
@@ -214,4 +222,149 @@ function pagesWithPatternImages(doc, path, perPage) {
             return uses.some(function (use) { return isHit(use, rect); });
         });
     });
+}
+
+// ------------------------------------------------------------ Masken
+
+// Verliert dieses MuPDF beim Schwaerzen die Maske eines Bildes (gemessen: nur 1.19)?
+// Nachgesehen an einem Bild aus 2 x 2 Punkten.
+function losesMasks() {
+    var helper = new PDFDocument();
+    function image(mask) {
+        var data = new Buffer();
+        for (var i = 0; i < 4; i++) data.writeByte(i * 80);
+        var dict = helper.newDictionary();
+        dict.put("Type", helper.newName("XObject"));
+        dict.put("Subtype", helper.newName("Image"));
+        dict.put("Width", 2);
+        dict.put("Height", 2);
+        dict.put("BitsPerComponent", 8);
+        dict.put("ColorSpace", helper.newName("DeviceGray"));
+        if (mask !== null) dict.put("SMask", mask);
+        return helper.addStream(data, dict);
+    }
+    var cut = cutAlone(helper, image(image(null)), [2, 0, 0, 2, 0, 0], [0, 0, 2, 2], [[0, 0, 1, 2]]);
+    return cut === null || !hasKey(cut, "SMask");
+}
+
+// Nimmt aus den Bildern eines Inhaltsstroms und seiner Formen die Pixel unter
+// job.areas (Nutzerraum): Kopien treten an ihre Stelle. Bilder im Inhaltsstrom
+// selbst, die eine Flaeche beruehrt, fallen ganz weg - so haelt es auch MuPDF 1.19.
+//   job = { doc, view, areas, look, frames, masked, cuts, unsure }; look = nur
+//   nachsehen: frames = Rahmen der Bilder darunter, masked = eines davon hat eine
+//   Maske; unsure = ein Bild blieb, wie es ist
+// Liefert { buffer, resources } oder null, wenn alles bleibt.
+function eraseImages(job, buffer, resources, ctm, depth) {
+    var edits = [];
+    var base = ctm;
+    var saved = [];
+    var inline = -1;
+    var xobjects = isMissing(resources) || !resources.isDictionary() ? {} : namedEntries(resources.get("XObject"));
+    var copies = {};
+    var added = 0;
+
+    function covered(frame) {
+        return job.areas.some(function (area) { return !isBeyond(frame, area, 0); });
+    }
+    function eraseForm(form) {
+        if (depth >= CUT_FORM_DEPTH) { job.unsure = true; return null; }
+        var own = form.get("Resources");
+        // Eine Form ohne eigene Ressourcen benutzt die ihrer Umgebung
+        var inner = eraseImages(job, form.readStream(), isMissing(own) ? resources : own, multiply(formMatrix(form), ctm), depth + 1);
+        return inner === null ? null : formCopy(job.doc, form, inner.buffer, inner.resources);
+    }
+    function eraseImage(image, frame) {
+        job.frames.push(frame);
+        var mask = image.get("Mask");
+        if (hasKey(image, "SMask") || (!isMissing(mask) && mask.isStream())) job.masked = true;
+        if (job.look) return null;
+        var copy = cutImage(job, image, ctm);
+        if (copy === null) job.unsure = true;
+        return copy;
+    }
+    function endInline(at) {
+        if (inline >= 0) edits.push({ start: inline, end: at, text: " " });
+        inline = -1;
+    }
+    scanContent(buffer, function (op, start, end, strings, names) {
+        endInline(start);
+        switch (op) {
+            case "q": saved.push(ctm); return;
+            case "Q": ctm = saved.length > 0 ? saved.pop() : base; return;
+            case "cm": var n = operands(buffer, start, end); if (n.length === 6) ctm = multiply(n, ctm); return;
+            case "BI":
+                var there = rectBounds([0, 0, 1, 1], ctm);
+                if (!covered(there)) return;
+                job.frames.push(there);
+                inline = start;
+                return;
+            case "Do": break;
+            default: return;
+        }
+        var object = names.length > 0 ? xobjects[plainName(names[0])] : null;
+        if (isMissing(object) || !object.isStream()) return;
+        var isForm = nameOf(object.get("Subtype")) === "Form";
+        var box = isForm ? toRect(object.get("BBox")) : [0, 0, 1, 1];
+        if (box === null) return;
+        var frame = rectBounds(box, isForm ? multiply(formMatrix(object), ctm) : ctm);
+        if (!covered(frame)) return;
+        var copy = isForm ? eraseForm(object) : eraseImage(object, frame);
+        if (copy === null) return;
+        var fresh = "Cut" + depth + "x" + added;
+        while (xobjects[fresh] !== undefined) fresh += "x";
+        added++;
+        copies[fresh] = copy;
+        edits.push({ start: start, end: end, text: "/" + fresh + " Do" });
+    });
+    endInline(buffer.length);
+    if (job.look || edits.length === 0) return null;
+    if (added > 0) resources = withForms(job.doc, resources, copies);
+    if (resources === null) { job.unsure = true; return null; }
+    return { buffer: applyEdits(buffer, edits), resources: resources };
+}
+
+// Hat der Durchlauf jedes Bild gesehen, das MuPDF unter den Flaechen zeichnet? Er
+// liest den Inhaltsstrom selbst, und ein uebersehenes Bild bliebe zugedeckt stehen.
+function sawAllImages(job, index, rects) {
+    var page = job.doc.findPage(index);
+    var view = viewOf(job.doc.loadPage(index));
+    var scale = viewScale(page, view);
+    var frames = job.frames.slice();
+    return drawnContent(job.doc, index).images.every(function (image) {
+        var box = [(image.box[0] - view[0]) / scale, (image.box[1] - view[1]) / scale, (image.box[2] - view[0]) / scale, (image.box[3] - view[1]) / scale];
+        if (rects.every(function (rect) { return isBeyond(box, rect, -0.1); })) return true;
+        var user = userRect(page, box);
+        for (var f = 0; f < frames.length; f++) {
+            if (!user.every(function (value, i) { return Math.abs(value - frames[f][i]) < 0.5; })) continue;
+            if (!image.clip) frames.splice(f, 1);
+            return true;
+        }
+        return false;
+    });
+}
+
+// Nimmt die Pixel unter den Rechtecken (Anzeige) aus allen Bildern der Seite, einzeln
+// und samt Maske, wenn eines eine Maske hat und dieses MuPDF sie verliert. true =
+// erledigt, applyRedactions() darf die Bilder lassen; false = die Seite ist
+// unveraendert, MuPDF muss sie selbst schwaerzen.
+function eraseMaskedImages(doc, index, rects) {
+    var loaded = doc.loadPage(index);
+    if (!erasesPixels(loaded) || separatesKinds(loaded)) return false;
+    var page = doc.findPage(index);
+    var content = pageContent(page), resources = lookup(page, "Resources");
+    var areas = rects.map(function (rect) { return userRect(page, rect); });
+    if (content === null || isMissing(resources) || areas.indexOf(null) >= 0) return false;
+    var job = { doc: doc, view: visibleBox(page), areas: areas, look: true, frames: [], masked: false, cuts: {}, unsure: false };
+    try {
+        eraseImages(job, content.buffer, resources, [1, 0, 0, 1, 0, 0], 0);
+        if (!job.masked || job.unsure || !losesMasks() || !sawAllImages(job, index, rects)) return false;
+        job.look = false;
+        var erased = eraseImages(job, content.buffer, resources, [1, 0, 0, 1, 0, 0], 0);
+        if (job.unsure || erased === null) return false;
+    } catch (e) {
+        return false;
+    }
+    page.put("Contents", doc.addStream(erased.buffer, doc.newDictionary()));
+    page.put("Resources", erased.resources);
+    return true;
 }

@@ -27,6 +27,7 @@ trait StripedImages {
     private const GRAY = '/Type /XObject /Subtype /Image /Width 120 /Height 160 /ColorSpace /DeviceGray /BitsPerComponent 8';
     private const FLATE = ' /Filter /FlateDecode';
     private const FULL_PAGE = 'q 600 0 0 800 0 0 cm /Im1 Do Q';
+    private const BACKDROP = '0.8 1 0.8 rg 0 0 600 800 re f ';
 
     private string $dir;
 
@@ -41,17 +42,26 @@ trait StripedImages {
         $plain = PagesProbe::stream(self::GRAY . self::FLATE, (string) gzcompress($gray));
         $bits = (string) gzcompress($this->bits());
         $bitmap = '/Type /XObject /Subtype /Image /Width 120 /Height 160 /BitsPerComponent 1';
+        $masked = [5 => PagesProbe::stream(self::GRAY . ' /SMask 8 0 R' . self::FLATE, (string) gzcompress($gray)), 8 => $plain];
         [$content, $objects, $rotate] = match ($kind) {
             'Graustufen' => [self::FULL_PAGE, [5 => $plain], ''],
             'JPEG' => [self::FULL_PAGE, [5 => PagesProbe::stream(str_replace('Gray', 'RGB', self::GRAY) . ' /Filter /DCTDecode', $this->jpeg())], ''],
             'Schwarz-Weiß' => [self::FULL_PAGE, [5 => PagesProbe::stream($bitmap . ' /ColorSpace /DeviceGray' . self::FLATE, $bits)], ''],
             'Farbtabelle' => [self::FULL_PAGE, [5 => PagesProbe::stream($bitmap . ' /ColorSpace [/Indexed /DeviceRGB 1 <102030F0E0D0>]' . self::FLATE, $bits)], ''],
             'Strichbild' => ['0 0 0.4 rg ' . self::FULL_PAGE, [5 => PagesProbe::stream($bitmap . ' /ImageMask true' . self::FLATE, $bits)], ''],
-            'weiche Maske' => ['0.8 1 0.8 rg 0 0 600 800 re f ' . self::FULL_PAGE, [
-                5 => PagesProbe::stream(self::GRAY . ' /SMask 7 0 R' . self::FLATE, (string) gzcompress($gray)),
-                7 => PagesProbe::stream(self::GRAY . self::FLATE, (string) gzcompress($gray)),
+            'weiche Maske' => [self::BACKDROP . self::FULL_PAGE, $masked, ''],
+            'weiche Maske, gedrehte Seite' => [self::BACKDROP . self::FULL_PAGE, $masked, '/Rotate 90'],
+            'weiche Maske, zweimal gezeichnet' => [self::BACKDROP . 'q 300 0 0 800 0 0 cm /Im1 Do Q q 280 0 0 800 310 0 cm /Im1 Do Q', $masked, ''],
+            'weiche Maske, in einer Form' => [self::BACKDROP . 'q 0.5 0 0 0.5 0 0 cm /Fm1 Do Q', [
+                5 => $masked[5],
+                7 => PagesProbe::stream('/Type /XObject /Subtype /Form /BBox [0 0 1200 1600] /Resources << /XObject << /Im1 5 0 R >> >>', 'q 1200 0 0 1600 0 0 cm /Im1 Do Q'),
+                8 => $masked[8],
             ], ''],
-            'Maske' => ['0.8 1 0.8 rg 0 0 600 800 re f ' . self::FULL_PAGE, [
+            // Daneben ein Bild ohne Maske und eines im Inhaltsstrom, beide unten
+            'weiche Maske neben anderen' => [self::BACKDROP . 'q 300 0 0 800 0 0 cm /Im1 Do Q q 140 0 0 800 310 0 cm /Im2 Do Q q 100 0 0 100 480 200 cm BI /W 4 /H 4 /CS /G /BPC 8 /F /AHx ID 3CB43CB43CB43CB43CB43CB43CB43CB4> EI Q', [
+                7 => $plain,
+            ] + $masked, ''],
+            'Maske' => [self::BACKDROP . self::FULL_PAGE, [
                 5 => PagesProbe::stream(self::GRAY . ' /Mask 7 0 R' . self::FLATE, (string) gzcompress($gray)),
                 7 => PagesProbe::stream($bitmap . ' /ImageMask true' . self::FLATE, $bits),
             ], ''],
@@ -72,7 +82,12 @@ trait StripedImages {
                 5 => $plain,
                 7 => PagesProbe::stream('/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 600 800] /XStep 600 /YStep 800 /Resources << /XObject << /Im1 5 0 R >> >>', self::FULL_PAGE),
             ], ''],
-            'Farbe als Maske' => ['0.8 1 0.8 rg 0 0 600 800 re f ' . self::FULL_PAGE, [5 => PagesProbe::stream(self::GRAY . ' /Mask [60 60]' . self::FLATE, (string) gzcompress($gray))], ''],
+            // MuPDF nimmt die ersten sechs Zahlen
+            'weiche Maske, eine Zahl zu viel' => [self::BACKDROP . 'q 300 0 0 800 0 0 cm /Im1 Do Q q 1 0 0 1 0 700 cm 280 0 0 800 310 -700 7 cm /Im1 Do Q', $masked, ''],
+            'weiche Maske neben Farbe als Maske' => [self::BACKDROP . 'q 300 0 0 800 0 0 cm /Im1 Do Q q 280 0 0 800 310 0 cm /Im2 Do Q', [
+                7 => PagesProbe::stream(self::GRAY . ' /Mask [60 60]' . self::FLATE, (string) gzcompress($gray)),
+            ] + $masked, ''],
+            'Farbe als Maske' => [self::BACKDROP . self::FULL_PAGE, [5 => PagesProbe::stream(self::GRAY . ' /Mask [60 60]' . self::FLATE, (string) gzcompress($gray))], ''],
             'schräg' => ['q 598 20 -20 798 10 -10 cm /Im1 Do Q', [5 => $plain], ''],
             'zwei Seiten' => [self::FULL_PAGE, [
                 5 => $plain,
@@ -178,9 +193,9 @@ trait StripedImages {
      * Die sichtbare Seite ist Punkt für Punkt dieselbe.
      *
      * @param array{int, int, int, int}|null $area nur dieser Ausschnitt: links, oben, Breite, Höhe
-     * @param array{x0: float, y0: float, x1: float, y1: float}|null $except ohne diese Fläche
+     * @param list<array{x0: float, y0: float, x1: float, y1: float}> $except ohne diese Flächen
      */
-    private function assertLooksSame(string $before, string $after, int $page = 1, ?array $area = null, ?array $except = null): void {
+    private function assertLooksSame(string $before, string $after, int $page = 1, ?array $area = null, array $except = []): void {
         $images = [];
         foreach ([$before, $after] as $index => $pdf) {
             $prefix = $this->dir . "/ansicht-$index";
@@ -194,9 +209,11 @@ trait StripedImages {
         $different = 0;
         for ($y = $top; $y < $top + $height; $y++) {
             for ($x = $left; $x < $left + $width; $x++) {
-                // Mit einem Punkt Rand: Kantenglättung
-                if ($except !== null && $x >= $except['x0'] - 1 && $x <= $except['x1'] + 1 && $y >= $except['y0'] - 1 && $y <= $except['y1'] + 1) {
-                    continue;
+                foreach ($except as $rect) {
+                    // Mit einem Punkt Rand: Kantenglättung
+                    if ($x >= $rect['x0'] - 1 && $x <= $rect['x1'] + 1 && $y >= $rect['y0'] - 1 && $y <= $rect['y1'] + 1) {
+                        continue 2;
+                    }
                 }
                 $different += abs($this->tone($images[0], $x, $y) - $this->tone($images[1], $x, $y)) > 8 ? 1 : 0;
             }

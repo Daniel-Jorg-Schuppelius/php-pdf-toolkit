@@ -13,7 +13,7 @@ declare(strict_types=1);
 namespace Tests\Helper;
 
 use PDFToolkit\Helper\PDFRedactHelper;
-use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\{DataProvider, TestWith};
 use Tests\Contracts\BaseTestCase;
 
 /** Bilder unter einer Schwärzung: Was die Fläche verdeckt, steht danach nicht mehr in der Datei. */
@@ -72,7 +72,7 @@ final class PDFRedactImagesTest extends BaseTestCase {
         $this->assertFileDoesNotExist($output);
 
         $this->assertSame(1, PDFRedactHelper::redact($source, $output, $this->box($beside), [], null, $report), 'Abgelehnt: ' . $report['rejected']);
-        $this->assertLooksSame($source, $output, 1, null, $this->box($beside)[1][0]);
+        $this->assertLooksSame($source, $output, 1, null, $this->box($beside)[1]);
     }
 
     /** Die Ablehnung nennt jede betroffene Seite, auch wenn sie sich das Muster teilen */
@@ -100,6 +100,65 @@ final class PDFRedactImagesTest extends BaseTestCase {
 
         $this->assertSame(1, PDFRedactHelper::redact($source, $output, PDFRedactHelper::findText($source, ['Geheimwort']), ['Geheimwort']));
         $this->assertSame('', trim(PdfProbe::pageText($output, 1)));
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function images(): iterable {
+        foreach (['Graustufen', 'Strichbild', 'weiche Maske', 'Maske', 'weiche Maske, gedrehte Seite', 'weiche Maske, zweimal gezeichnet', 'weiche Maske, in einer Form', 'weiche Maske neben anderen'] as $kind) {
+            yield $kind => [$kind];
+        }
+    }
+
+    /**
+     * MuPDF 1.19 verlor die Maske: Das Bild deckte seine ganze Fläche schwarz zu.
+     * Die Streifen in der unteren Hälfte müssen aus Bild und Maske verschwinden.
+     */
+    #[DataProvider('images')]
+    public function test_only_the_covered_part_of_an_image_goes(string $kind): void {
+        if (!PDFRedactHelper::supportsImages()) {
+            $this->markTestSkipped('MuPDF vor 1.19 löscht keine Bildpixel');
+        }
+        $source = $this->page($kind, '');
+        $this->assertGreaterThan(0, $this->secretRows($source));
+        $output = $this->dir . '/schwarz.pdf';
+        // Die gedrehte Seite zeigt die untere Hälfte des Bildes links
+        $turned = str_contains($kind, 'gedreht');
+        $strip = static fn (float $from, float $to): array => $turned ? ['x0' => 800 - $to, 'y0' => 0.0, 'x1' => 800 - $from, 'y1' => 600.0] : ['x0' => 0.0, 'y0' => $from, 'x1' => 600.0, 'y1' => $to];
+
+        $this->assertSame(1, PDFRedactHelper::redact($source, $output, [1 => [$strip(400.0, 800.0)]]));
+        $this->assertSame(0, $this->secretRows($output), 'Der verdeckte Teil steht noch in einem Bild');
+        $this->assertSame($this->drawnImages($output), $this->storedImages($output), 'Das Bild von vorher liegt noch in der Datei');
+        $this->assertLooksSame($source, $output, 1, null, [$strip(400.0, 800.0)]);
+
+        // Zwei Flächen: Dazwischen und daneben bleibt alles, wie es war
+        $areas = [['x0' => 100.0, 'y0' => 300.0, 'x1' => 200.0, 'y1' => 350.0], $strip(500.0, 600.0)];
+        $this->assertSame(2, PDFRedactHelper::redact($source, $output, [1 => $areas]));
+        $this->assertLooksSame($source, $output, 1, null, $areas);
+        $this->assertLessThanOrEqual($this->secretRows($source) * 3 / 4, $this->secretRows($output));
+    }
+
+    /** Lässt sich ein Bild nicht einzeln schneiden, geht es vor, dass nichts stehen bleibt */
+    #[TestWith(['weiche Maske neben Farbe als Maske'])]
+    #[TestWith(['weiche Maske, eine Zahl zu viel'])]
+    public function test_nothing_stays_when_an_image_cannot_be_cut_alone(string $kind): void {
+        if (!PDFRedactHelper::supportsImages()) {
+            $this->markTestSkipped('MuPDF vor 1.19 löscht keine Bildpixel');
+        }
+        $source = $this->page($kind, '');
+        $output = $this->dir . '/schwarz.pdf';
+
+        $this->assertSame(1, PDFRedactHelper::redact($source, $output, [1 => [['x0' => 0.0, 'y0' => 400.0, 'x1' => 600.0, 'y1' => 800.0]]]));
+        $this->assertSame(0, $this->secretRows($output));
+    }
+
+    /** Bilder und Masken, die der Inhalt zeigt */
+    private function drawnImages(string $pdf): int {
+        return preg_match_all('/^\s*\d+\s+\d+\s+\w+\s/m', (string) shell_exec('pdfimages -list ' . escapeshellarg($pdf)));
+    }
+
+    /** Bildobjekte, die in der Datei stehen, gleich ob etwas auf sie zeigt */
+    private function storedImages(string $pdf): int {
+        return preg_match_all('~/Subtype\s*/Image\b~', (string) shell_exec('mutool show ' . escapeshellarg($pdf) . ' grep'));
     }
 
     /**

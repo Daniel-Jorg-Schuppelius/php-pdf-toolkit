@@ -295,14 +295,10 @@ function withForms(doc, resources, forms) {
     return copy;
 }
 
-// Ein Bild ohne seine Masken, das bei place gezeichnet wird, ohne die Pixel
-// ausserhalb von view. Geschnitten wird es allein auf einer Seite in einem eigenen
-// Dokument; null, wenn MuPDF es dort nicht anfasst.
-function cutPixels(target, source, place, view) {
-    var helper = new PDFDocument();
-    var image = helper.graftObject(source);
-    var masks = ["SMask", "Mask"];
-    for (var m = 0; m < masks.length; m++) if (hasKey(image, masks[m])) image.delete(masks[m]);
+// Ein Bild, das bei place gezeichnet wird, ohne die Pixel ausserhalb von view oder,
+// mit areas, unter diesen Flaechen (Nutzerraum). Geschnitten wird es allein auf
+// einer Seite in seinem Dokument helper; null, wenn MuPDF es dort nicht anfasst.
+function cutAlone(helper, image, place, view, areas) {
     var before = objectKey(image);
     var group = helper.newDictionary();
     group.put("Im", image);
@@ -312,17 +308,28 @@ function cutPixels(target, source, place, view) {
     for (var i = 0; i < 6; i++) numbers.push(decimal(place[i]));
     helper.insertPage(-1, helper.addPage(view, 0, resources, "0 g q " + numbers.join(" ") + " cm /Im Do Q"));
     var page = helper.findPage(0);
-    redactAround(helper, 0, page, [0, 0, view[2] - view[0], view[3] - view[1]], [0, 0, 0, 0], 2, 1, 0);
+    if (areas) redactAreas(helper, 0, page, areas.map(function (area) { return [area[0] - view[0], view[3] - area[3], area[2] - view[0], view[3] - area[1]]; }), 2, 1, 0);
+    else redactAround(helper, 0, page, [0, 0, view[2] - view[0], view[3] - view[1]], [0, 0, 0, 0], 2, 1, 0);
     var cut = null;
     var left = page.get("Resources");
     if (!isMissing(left)) eachEntry(left, function (kind, entries) {
         if (kind === "XObject") eachEntry(entries, function (name, value) { cut = value; });
     });
-    return cut === null || objectKey(cut) === before ? null : target.graftObject(cut);
+    return cut === null || objectKey(cut) === before ? null : cut;
 }
 
-// Ein Bild samt Masken, das ueber die Kante reicht, als Kopie, die dort endet;
-// null, wenn es sich so nicht schneiden laesst
+// Dasselbe in einem eigenen Dokument und ohne die Masken des Bildes
+function cutPixels(target, source, place, view, areas) {
+    var helper = new PDFDocument();
+    var image = helper.graftObject(source);
+    var masks = ["SMask", "Mask"];
+    for (var m = 0; m < masks.length; m++) if (hasKey(image, masks[m])) image.delete(masks[m]);
+    var cut = cutAlone(helper, image, place, view, areas);
+    return cut === null ? null : target.graftObject(cut);
+}
+
+// Ein Bild samt Masken als Kopie, die an der Kante endet oder, mit job.areas,
+// unter diesen Flaechen leer ist; null, wenn es sich so nicht schneiden laesst
 function cutImage(job, image, place) {
     var key = objectKey(image) + ":" + place.join(",");
     if (job.cuts[key] !== undefined) return job.cuts[key];
@@ -331,16 +338,16 @@ function cutImage(job, image, place) {
     // Eine Farbe als Maske (Mask als Liste) und eine Maske im JPEG-2000-Strom
     // gingen beim Neupacken verloren
     if (hasKey(image, "SMaskInData") || (!isMissing(mask) && !mask.isStream())) return null;
-    var copy = cutPixels(job.doc, image, place, job.view);
+    var copy = cutPixels(job.doc, image, place, job.view, job.areas);
     if (copy === null) return null;
     var part;
     if (!isMissing(softMask)) {
-        part = cutPixels(job.doc, softMask, place, job.view);
+        part = cutPixels(job.doc, softMask, place, job.view, job.areas);
         if (part === null) return null;
         if (hasKey(softMask, "Matte")) part.put("Matte", softMask.get("Matte"));
         copy.put("SMask", part);
     } else if (!isMissing(mask)) {
-        part = cutPixels(job.doc, mask, place, job.view);
+        part = cutPixels(job.doc, mask, place, job.view, job.areas);
         if (part === null) return null;
         copy.put("Mask", part);
     }
