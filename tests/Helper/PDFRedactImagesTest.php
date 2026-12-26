@@ -26,6 +26,11 @@ final class PDFRedactImagesTest extends BaseTestCase {
     private const SHOW_IMAGE = 'q 60 0 0 80 0 0 cm /Im1 Do Q';
     private const FILL = '/Pattern cs /P1 scn 100 100 60 80 re f';
 
+    /** Die Maske zeigt ihr Bild an derselben Stelle; gefüllt wird mehr */
+    private const MASK = '/Type /XObject /Subtype /Form /BBox [0 0 600 800] /Group << /S /Transparency /CS /DeviceGray >>';
+    private const MASK_IMAGE = 'q 60 0 0 80 100 100 cm /Im1 Do Q';
+    private const MASKED_FILL = '/GS1 gs 0 0 0.6 rg 50 50 400 400 re f';
+
     protected function setUp(): void {
         parent::setUp();
         if (!PDFRedactHelper::isAvailable() || !PdfProbe::toolsAvailable()) {
@@ -100,6 +105,81 @@ final class PDFRedactImagesTest extends BaseTestCase {
 
         $this->assertSame(1, PDFRedactHelper::redact($source, $output, PDFRedactHelper::findText($source, ['Geheimwort']), ['Geheimwort']));
         $this->assertSame('', trim(PdfProbe::pageText($output, 1)));
+    }
+
+    /** @return iterable<string, array{string, array{float, float}, array{float, float}}> Bauart, ein Punkt im Bild, ein Punkt daneben */
+    public static function masks(): iterable {
+        yield 'Helligkeit' => ['Helligkeit', [110.0, 640.0], [180.0, 640.0]];
+        yield 'Deckkraft' => ['Deckkraft', [110.0, 640.0], [180.0, 640.0]];
+        yield 'Strichbild' => ['Strichbild', [110.0, 640.0], [180.0, 640.0]];
+        yield 'im Inhaltsstrom der Maske' => ['inline', [110.0, 640.0], [180.0, 640.0]];
+        yield 'in einer Form in der Maske' => ['Form in der Maske', [110.0, 640.0], [180.0, 640.0]];
+        yield 'in einer Maske in der Maske' => ['Maske in der Maske', [110.0, 640.0], [180.0, 640.0]];
+        yield 'in einer verkleinerten Form' => ['Maske in einer Form', [60.0, 730.0], [110.0, 640.0]];
+        yield 'verschoben gesetzt' => ['verschoben', [310.0, 640.0], [110.0, 640.0]];
+        yield 'über einem Bild' => ['über einem Bild', [110.0, 640.0], [180.0, 640.0]];
+        yield 'gedrehte Seite' => ['gedreht', [130.0, 130.0], [200.0, 130.0]];
+        yield 'CropBox und UserUnit' => ['CropBox', [60.0, 440.0], [130.0, 440.0]];
+    }
+
+    /**
+     * Auch die Maske eines Grafikzustands nimmt MuPDF unverändert mit.
+     *
+     * @param array{float, float} $inside
+     * @param array{float, float} $beside
+     */
+    #[DataProvider('masks')]
+    public function test_an_image_in_a_soft_mask_is_refused_only_under_the_box(string $kind, array $inside, array $beside): void {
+        if (!PDFRedactHelper::supportsImages()) {
+            $this->markTestSkipped('MuPDF vor 1.19 lehnt Seiten mit Bildern ganz ab');
+        }
+        $source = $this->maskPage($kind);
+        $output = $this->dir . '/schwarz.pdf';
+
+        $this->assertNull(PDFRedactHelper::redact($source, $output, $this->box($inside), [], null, $report));
+        $this->assertStringEndsWith(': mask-image@page:1', $report['rejected']);
+        $this->assertFileDoesNotExist($output);
+
+        $this->assertSame(1, PDFRedactHelper::redact($source, $output, $this->box($beside), [], null, $report), 'Abgelehnt: ' . $report['rejected']);
+        $this->assertLooksSame($source, $output, 1, null, $this->box($beside)[1]);
+    }
+
+    /** Muster und Maske ineinander: Es zählt, was die Seite zeichnet */
+    #[TestWith(['Muster in der Maske'])]
+    #[TestWith(['Maske im Muster'])]
+    public function test_patterns_and_soft_masks_may_be_nested(string $kind): void {
+        $source = $this->maskPage($kind);
+
+        $this->assertNull(PDFRedactHelper::redact($source, $this->dir . '/x.pdf', $this->box([110.0, 640.0]), [], null, $report));
+        $this->assertStringEndsWith(': pattern-image@page:1', $report['rejected']);
+        $this->assertSame(1, PDFRedactHelper::redact($source, $this->dir . '/schwarz.pdf', $this->box([180.0, 640.0]), [], null, $report), 'Abgelehnt: ' . $report['rejected']);
+    }
+
+    /** Eine Maske ohne Bild (weicher Rand, Schatten) stört nicht */
+    public function test_a_soft_mask_without_an_image_does_not_stop_the_redaction(): void {
+        $source = $this->maskPage('Verlauf');
+        $output = $this->dir . '/schwarz.pdf';
+
+        $this->assertSame(1, PDFRedactHelper::redact($source, $output, $this->box([110.0, 640.0]), [], null, $report), 'Abgelehnt: ' . $report['rejected']);
+        $this->assertLooksSame($source, $output, 1, null, $this->box([110.0, 640.0])[1]);
+    }
+
+    /**
+     * Text in einer Maske bleibt beim Schwärzen ebenso stehen, mit und ohne Begriff.
+     * Fällt unter der Fläche alles weg, was die Seite durch die Maske malt, zeichnet
+     * MuPDF die Maske danach nicht mehr - in der Datei steht sie weiter.
+     *
+     * @param list<string> $terms
+     */
+    #[TestWith(['Text', []])]
+    #[TestWith(['Text', ['Geheimwort']])]
+    #[TestWith(['Text unter Text', []])]
+    #[TestWith(['Text unter Text', ['Geheimwort']])]
+    public function test_text_in_a_soft_mask_is_refused(string $kind, array $terms): void {
+        $source = $this->maskPage($kind);
+
+        $this->assertNull(PDFRedactHelper::redact($source, $this->dir . '/x.pdf', [1 => [['x0' => 95.0, 'y0' => 655.0, 'x1' => 260.0, 'y1' => 700.0]]], $terms, null, $report));
+        $this->assertStringContainsString('content@page:1', $report['rejected']);
     }
 
     /** @return iterable<string, array{string}> */
@@ -226,5 +306,78 @@ final class PDFRedactImagesTest extends BaseTestCase {
         }
 
         return PagesProbe::write($this->dir . '/muster.pdf', $this->document($content, $objects, $page));
+    }
+
+    private function maskPage(string $kind): string {
+        $page = '';
+        $content = self::MASKED_FILL;
+        $states = ' /ExtGState << /GS1 << /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G 7 0 R >> >> >>';
+        $objects = [
+            5 => PagesProbe::stream(self::GRAY . self::FLATE, (string) gzcompress($this->pixels())),
+            7 => PagesProbe::stream(self::MASK . self::WITH_IMAGE, self::MASK_IMAGE),
+        ];
+        switch ($kind) {
+            case 'Helligkeit':
+                break;
+            case 'Deckkraft':
+                $states = str_replace('Luminosity', 'Alpha', $states);
+                break;
+            case 'Strichbild':
+                $objects[5] = PagesProbe::stream('/Type /XObject /Subtype /Image /Width 120 /Height 160 /BitsPerComponent 1 /ImageMask true' . self::FLATE, (string) gzcompress($this->bits()));
+                $objects[7] = PagesProbe::stream(self::MASK . self::WITH_IMAGE, '1 g ' . self::MASK_IMAGE);
+                break;
+            case 'inline':
+                $objects[7] = PagesProbe::stream(self::MASK, 'q 60 0 0 80 100 100 cm BI /W 4 /H 4 /CS /G /BPC 8 /F /AHx ID 00112233445566778899AABBCCDDEEFF> EI Q');
+                break;
+            case 'Form in der Maske':
+                $objects[7] = PagesProbe::stream(self::MASK . ' /Resources << /XObject << /Fm2 8 0 R >> >>', 'q 1 0 0 1 100 100 cm /Fm2 Do Q');
+                $objects[8] = PagesProbe::stream('/Type /XObject /Subtype /Form /BBox [0 0 60 80]' . self::WITH_IMAGE, self::SHOW_IMAGE);
+                break;
+            case 'Maske in der Maske':
+                $objects[8] = $objects[7];
+                $objects[7] = PagesProbe::stream(self::MASK . ' /Resources <<' . str_replace('7 0 R', '8 0 R', $states) . ' >>', '/GS1 gs 1 g 0 0 600 800 re f');
+                break;
+            case 'Maske in einer Form':
+                $content = 'q 0.5 0 0 0.5 0 0 cm /Fm1 Do Q';
+                $objects[8] = $objects[7];
+                $objects[7] = PagesProbe::stream('/Type /XObject /Subtype /Form /BBox [0 0 600 800] /Resources <<' . str_replace('7 0 R', '8 0 R', $states) . ' >>', self::MASKED_FILL);
+                break;
+            case 'verschoben':
+                $content = '1 0 0 1 200 0 cm /GS1 gs 1 0 0 1 -200 0 cm 0 0 0.6 rg 50 50 400 400 re f';
+                break;
+            case 'über einem Bild':
+                $content = '/GS1 gs q 400 0 0 400 50 50 cm /Im1 Do Q';
+                break;
+            case 'gedreht':
+                $page = '/Rotate 90';
+                break;
+            case 'CropBox':
+                $page = '/CropBox [50 50 500 600] /UserUnit 2';
+                break;
+            case 'Muster in der Maske':
+                $objects[7] = PagesProbe::stream(self::MASK . ' /Resources << /Pattern << /P1 8 0 R >> >>', self::FILL);
+                $objects[8] = PagesProbe::stream(self::PATTERN . self::WITH_IMAGE, self::SHOW_IMAGE);
+                break;
+            case 'Maske im Muster':
+                $content = self::FILL;
+                $objects[8] = PagesProbe::stream(self::MASK . self::WITH_IMAGE, self::SHOW_IMAGE);
+                $objects[7] = PagesProbe::stream(self::PATTERN . ' /Resources <<' . str_replace('7 0 R', '8 0 R', $states) . ' >>', '/GS1 gs 0 0 60 80 re f');
+                break;
+            case 'Verlauf':
+                $objects[7] = PagesProbe::stream(self::MASK . ' /Resources << /Shading << /Sh1 << /ShadingType 2 /ColorSpace /DeviceGray /Coords [50 0 450 0] /Function << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >> >> >> >>', '/Sh1 sh');
+                break;
+            case 'Text unter Text':
+                $content = '/GS1 gs 0 0 0.6 rg BT /F1 40 Tf 100 105 Td (IIIIIIII) Tj ET';
+                // Dieselbe Maske
+            case 'Text':
+                $objects[7] = PagesProbe::stream(self::MASK . ' /Resources << /Font << /F1 6 0 R >> >>', '1 g BT /F1 24 Tf 100 110 Td (Geheimwort) Tj ET');
+                break;
+            default:
+                $this->fail("Unbekannte Probe: $kind");
+        }
+        $objects = $this->document($content, $objects, $page);
+        $objects[3] = str_replace('/Resources <<', '/Resources <<' . $states, $objects[3]);
+
+        return PagesProbe::write($this->dir . '/maske.pdf', $objects);
     }
 }

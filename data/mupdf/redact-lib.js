@@ -4,16 +4,18 @@
 // Fuellmuster: MuPDF schwaerzt, was der Inhaltsstrom der Seite und ihrer Formen
 // zeichnet. Ein Kachelmuster (PatternType 1) nimmt es unveraendert mit: Die schwarze
 // Flaeche deckt ein Bild darin nur zu, in der Datei steht es weiter ganz (gemessen
-// 1.19 bis 1.27).
+// 1.19 bis 1.27). Ebenso die Maske eines Grafikzustands (ExtGState, SMask).
 //
 // Wo ein Muster zu sehen ist, weiss nur MuPDF selbst: Flaeche, Umriss und Schrift
 // koennen es tragen. Gemessen wird an einem zweiten Exemplar der Datei, in dem jedes
 // Muster statt seines Inhalts eine Marke zeichnet. Der naheliegende Weg ueber
 // beginTile des Geraets scheidet aus: Jeder Aufruf belegt einen Platz, den MuPDF
-// nicht freigibt, nach gut 60 stuerzt mutool ab (1.17 bis 1.27).
+// nicht freigibt, nach gut 60 stuerzt mutool ab (1.17 bis 1.27). Masken zeichnet
+// MuPDF mit, was zwischen beginMask und endMask kommt, gehoert dazu.
 //
-// Masken: MuPDF 1.19 verliert beim Schwaerzen die Maske eines Bildes, es deckt danach
-// seine ganze Flaeche zu. eraseMaskedImages() schneidet Bild und Maske dort einzeln.
+// Bilder mit eigener Maske: MuPDF 1.19 verliert die Maske beim Schwaerzen, das Bild
+// deckt danach seine ganze Flaeche zu. eraseMaskedImages() schneidet Bild und Maske
+// dort einzeln.
 
 // Ein so kleines Bild (Bildpunkte je Seite), das eine Flaeche so oft fuellt, ist eine
 // Schraffur, wie sie Windows fuer schattierte Tabellenzellen schreibt, kein Inhalt
@@ -23,15 +25,18 @@ var HATCH_REPEATS = 16;
 // Ecke der Marke; ihre Breite nennt das Muster
 var MARK_AT = 7919;
 
-// Kachelmuster, die der Inhalt einer Seite erreicht: aus ihren Ressourcen, aus
-// Formen, Masken, Type3-Zeichen und anderen Mustern; je { stream, resources }
-function tilingPatterns(page) {
-    var found = [];
+// Was der Inhalt einer Seite erreicht, aus ihren Ressourcen, aus Formen, Masken,
+// Type3-Zeichen und Mustern:
+//   patterns - Kachelmuster, je { stream, resources }
+//   masked   - setzt ein Grafikzustand eine Maske?
+function reachedContent(page) {
+    var found = { patterns: [], masked: false };
     var queue = [];
     var doneResources = {}, doneStreams = {};
     collectContentStreams(lookup(page, "Resources"), queue, doneResources, null);
     while (queue.length > 0) {
         var job = queue.pop();
+        if (job.mask) found.masked = true;
         var id = objectKey(job.stream);
         if (id > 0) {
             if (doneStreams[id]) continue;
@@ -39,7 +44,7 @@ function tilingPatterns(page) {
         }
         var own = job.noOwn ? null : job.stream.get("Resources");
         var resources = isMissing(own) ? job.resources : own;
-        if (hasKey(job.stream, "PatternType")) found.push({ stream: job.stream, resources: resources });
+        if (hasKey(job.stream, "PatternType")) found.patterns.push({ stream: job.stream, resources: resources });
         collectContentStreams(resources, queue, doneResources, null);
     }
     return found;
@@ -59,14 +64,16 @@ function everywhere() {
 }
 
 // Was eine Seite zeichnet:
-//   images - { box, pixels, clip }: Rahmen, Bildpunkte der laengeren Seite; clip = nur
-//            als Ausschnitt benutzt, etwa die Maske eines Bildes
+//   images - { box, pixels, clip, masking }: Rahmen, Bildpunkte der laengeren Seite;
+//            clip = nur als Ausschnitt benutzt, etwa die Maske eines Bildes;
+//            masking = gehoert zur Maske eines Grafikzustands
 //   uses   - { pattern, ctm, area }: Nummer des Musters aus der Marke, seine Lage und
 //            der Rahmen der Flaeche, die es fuellt
 function drawnContent(doc, index) {
     var page = doc.loadPage(index);
     var result = { images: [], uses: [] };
     var clips = [];
+    var masks = 0;
     function clip(bounds) {
         clips.push(bounds);
     }
@@ -111,7 +118,7 @@ function drawnContent(doc, index) {
         return [bounds[0] - extra, bounds[1] - extra, bounds[2] + extra, bounds[3] + extra];
     }
     function add(object, ctm, clip) {
-        result.images.push({ box: rectBounds([0, 0, 1, 1], ctm), pixels: Math.max(object.getWidth(), object.getHeight()), clip: clip });
+        result.images.push({ box: rectBounds([0, 0, 1, 1], ctm), pixels: Math.max(object.getWidth(), object.getHeight()), clip: clip, masking: masks > 0 });
     }
     function image(object, ctm) {
         add(object, ctm, false);
@@ -129,8 +136,9 @@ function drawnContent(doc, index) {
         clipStrokePath: function (path, stroke, ctm) { clip(widened(pathBounds(path, ctm), stroke, ctm)); },
         clipText: function (text, ctm) { clip(textBounds(text, ctm)); },
         clipStrokeText: function (text, stroke, ctm) { clip(widened(textBounds(text, ctm), stroke, ctm)); },
+        beginMask: function () { masks++; },
         // Nach einer Maske folgt ein popClip wie nach einem Ausschnitt
-        endMask: function () { clip(everywhere()); },
+        endMask: function () { masks--; clip(everywhere()); },
         popClip: function () { clips.pop(); }
     };
     if (typeof page.runPageContents === "function") page.runPageContents(device, [1, 0, 0, 1, 0, 0]);
@@ -158,17 +166,23 @@ function repeats(box, area, steps) {
     return count;
 }
 
-// Seiten (1-basiert), auf denen ein Rechteck ein Bild in einem Fuellmuster
-// beruehrt; perPage = { Seite: Rechtecke in Anzeigekoordinaten }, path = dieselbe
-// Datei fuer das zweite Exemplar. Im Zweifel zaehlt die Seite mit.
-function pagesWithPatternImages(doc, path, perPage) {
-    var numbers = Object.keys(perPage).filter(function (number) { return tilingPatterns(doc.findPage(number - 1)).length > 0; });
-    if (numbers.length === 0) return [];
-    var probe = openPdf(path);
+// Wo ein Rechteck ein Bild beruehrt, das MuPDF nicht schwaerzt: Orte der Form
+// "pattern-image@page:2" (Fuellmuster) und "mask-image@page:2" (Maske eines
+// Grafikzustands), Seiten 1-basiert. perPage = { Seite: Rechtecke in
+// Anzeigekoordinaten }, path = dieselbe Datei fuer das zweite Exemplar. Im Zweifel
+// zaehlt die Seite mit.
+function lockedImages(doc, path, perPage) {
+    var patterned = false;
+    var numbers = Object.keys(perPage).filter(function (number) {
+        var reached = reachedContent(doc.findPage(number - 1));
+        if (reached.patterns.length > 0) patterned = true;
+        return reached.patterns.length > 0 || reached.masked;
+    });
+    var probe = patterned ? openPdf(path) : doc;
     var patterns = [];
     var known = {};
-    numbers.forEach(function (number) {
-        tilingPatterns(probe.findPage(number - 1)).forEach(function (pattern) {
+    if (patterned) numbers.forEach(function (number) {
+        reachedContent(probe.findPage(number - 1)).patterns.forEach(function (pattern) {
             var id = objectKey(pattern.stream);
             if (id > 0 && known[id]) return;
             known[id] = true;
@@ -216,15 +230,17 @@ function pagesWithPatternImages(doc, path, perPage) {
             return repeats(image.box, rectBounds(rect, back), pattern.steps) > 0;
         });
     }
-    return numbers.filter(function (number) {
-        var uses = drawnContent(probe, number - 1).uses;
-        return uses.length > 0 && drawnRects(probe, number - 1, perPage[number]).some(function (rect) {
-            return uses.some(function (use) { return isHit(use, rect); });
-        });
+    var places = [];
+    numbers.forEach(function (number) {
+        var drawn = drawnContent(probe, number - 1);
+        var rects = drawnRects(probe, number - 1, perPage[number]);
+        if (rects.some(function (rect) { return drawn.uses.some(function (use) { return isHit(use, rect); }); })) places.push("pattern-image@page:" + number);
+        if (rects.some(function (rect) { return drawn.images.some(function (image) { return image.masking && !isBeyond(image.box, rect, 0); }); })) places.push("mask-image@page:" + number);
     });
+    return places;
 }
 
-// ------------------------------------------------------------ Masken
+// ------------------------------------------------------------ Bilder mit eigener Maske
 
 // Verliert dieses MuPDF beim Schwaerzen die Maske eines Bildes (gemessen: nur 1.19)?
 // Nachgesehen an einem Bild aus 2 x 2 Punkten.

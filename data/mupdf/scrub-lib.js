@@ -791,8 +791,8 @@ function contentHits(buffer, resources) {
 }
 
 // Sammelt, was unter Ressourcen an Inhaltsstroemen haengt: Formen, Muster,
-// Zeichen einer Type3-Schrift, Masken. keep(xobject) = false laesst ein
-// XObject aus.
+// Zeichen einer Type3-Schrift, Masken (mask: true). keep(xobject) = false laesst
+// ein XObject aus.
 function collectContentStreams(resources, queue, doneResources, keep) {
     if (isMissing(resources) || !resources.isDictionary()) return;
     var id = objectKey(resources);
@@ -833,7 +833,7 @@ function collectContentStreams(resources, queue, doneResources, keep) {
             var mask = state.get("SMask");
             if (isMissing(mask) || !mask.isDictionary()) return;
             var group = mask.get("G");
-            if (!isMissing(group) && group.isStream()) queue.push({ stream: group, resources: resources });
+            if (!isMissing(group) && group.isStream()) queue.push({ stream: group, resources: resources, mask: true });
         });
     }
 }

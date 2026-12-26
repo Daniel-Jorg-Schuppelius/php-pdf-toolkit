@@ -55,9 +55,10 @@
 // im Seiteninhalt ausserhalb der Rechtecke, unbekannter Strom), lehnt das
 // Skript ab - es entsteht keine Ausgabe.
 //
-// Ebenso, wenn unter einem Rechteck Text stehen bleibt (auch ohne Begriff) oder
-// ein Bild in einem Fuellmuster liegt: MuPDF schwaerzt Muster nicht
-// (redact-lib.js). Schraffuren aus winzigen Bildern zaehlen nicht.
+// Ebenso, wenn unter einem Rechteck Text stehen bleibt (auch ohne Begriff) oder ein
+// Bild in einem Fuellmuster oder in der Maske eines Grafikzustands liegt: Beides
+// schwaerzt MuPDF nicht (redact-lib.js). Schraffuren aus winzigen Bildern zaehlen
+// nicht.
 //
 // Gespeichert wird als neue Datei ohne Nachtrag, unbenutzte Objekte fallen
 // weg. Bilder: nur die Pixel unter dem Rechteck werden geschwaerzt (Methode 2; mit
@@ -437,12 +438,14 @@ if (NEEDLES.length > 0) {
 
 // Zaehlt die Buchstaben, die der Seiteninhalt setzt, je Zeichen: alle und die,
 // deren Kern unter einer Flaeche liegt. Auch unsichtbare (Textebene eines
-// Scans), ohne Leerzeichen.
+// Scans), ohne Leerzeichen. masked = einer davon gehoert zur Maske eines
+// Grafikzustands.
 function countLetters(index, rects) {
     var page = doc.loadPage(index);
     var view = viewOf(page);
     var scale = viewScale(doc.findPage(index), view);
-    var letters = { all: {}, under: {} };
+    var letters = { all: {}, under: {}, masked: false };
+    var masks = 0;
 
     function covered(m) {
         for (var r = 0; r < rects.length; r++) {
@@ -464,11 +467,15 @@ function countLetters(index, rects) {
                 if (unicode === 32 || unicode === 160) return;
                 var key = unicode + "/" + glyph;
                 letters.all[key] = (letters.all[key] || 0) + 1;
-                if (covered(multiply(trm, ctm))) letters.under[key] = (letters.under[key] || 0) + 1;
+                if (!covered(multiply(trm, ctm))) return;
+                letters.under[key] = (letters.under[key] || 0) + 1;
+                if (masks > 0) letters.masked = true;
             }
         });
     }
     var device = {
+        beginMask: function () { masks++; },
+        endMask: function () { masks--; },
         fillText: text,
         clipText: text,
         ignoreText: text,
@@ -484,16 +491,18 @@ function countLetters(index, rects) {
 // Fehlen danach weniger Buchstaben, als unter den Flaechen standen? MuPDF 1.17
 // und 1.19 verrechnen sich bei Text in Formen mit /Matrix: Er bleibt stehen, die
 // Flaeche deckt ihn nur zu. Verglichen wird die Zahl, nicht der Ort - MuPDF
-// verschiebt mitunter Text, der stehen bleiben soll, unter eine Flaeche.
+// verschiebt mitunter Text, der stehen bleiben soll, unter eine Flaeche. Masken
+// nimmt MuPDF unveraendert mit; malt nichts mehr durch sie, fehlen sie im Vergleich.
 function textRemains(before, after) {
+    if (before.masked) return true;
     for (var key in before.under) {
         if (before.all[key] - (after.all[key] || 0) < before.under[key]) return true;
     }
     return false;
 }
 
-var patterned = pagesWithPatternImages(doc, input, perPage);
-if (patterned.length > 0) reject("ein Bild in einem Fuellmuster unter der Schwaerzung laesst sich nicht entfernen: " + patterned.map(function (number) { return "pattern-image@page:" + number; }).join(", "));
+var locked = lockedImages(doc, input, perPage);
+if (locked.length > 0) reject("ein Bild in einem Fuellmuster oder einer Transparenzmaske unter der Schwaerzung laesst sich nicht entfernen: " + locked.join(", "));
 
 var pages = Object.keys(perPage);
 for (var p = 0; p < pages.length; p++) {
