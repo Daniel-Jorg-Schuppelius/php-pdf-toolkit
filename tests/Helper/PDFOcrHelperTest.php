@@ -55,7 +55,7 @@ class PDFOcrHelperTest extends BaseTestCase {
             $this->assertSame($flags['ocrmypdf'], $set, "{$key} weicht von ocrmypdf ab - zwei OCR-Konfigurationen");
         }
         $this->assertContains('--rotate-pages', $flags['ocrmypdf'], 'Quer oder kopfueber gescannte Seiten werden gedreht');
-        $this->assertContains('--deskew', $flags['ocrmypdf'], 'Schiefe Seiten werden gerade gerichtet');
+        $this->assertContains('[DESKEW]', $flags['ocrmypdf'], 'Schiefe Seiten werden gerade gerichtet');
         $this->assertContains('--skip-text', $config['shellExecutables']['ocrmypdf']['arguments']);
         $this->assertContains('--force-ocr', $config['shellExecutables']['ocrmypdf-force']['arguments']);
     }
@@ -175,12 +175,40 @@ class PDFOcrHelperTest extends BaseTestCase {
     }
 
     /**
+     * Schief liegendes, dunkles Foto: Beim Begradigen füllt ocrmypdf die Ecken
+     * weiß auf, daneben gilt das graue Papier als schwarz und kein Wort wird
+     * gelesen. Der zweite Lauf ohne --deskew liest die Seite.
+     */
+    public function test_dunkles_foto_wird_ohne_begradigen_gelesen(): void {
+        if (!PDFOcrHelper::isAvailable() || !function_exists('imagettftext')) {
+            $this->markTestSkipped('ocrmypdf oder GD mit FreeType nicht verfuegbar');
+        }
+        $font = dirname(__DIR__, 2) . '/vendor/dompdf/dompdf/lib/fonts/DejaVuSans.ttf';
+        if (!is_file($font)) {
+            $this->markTestSkipped('Schrift DejaVuSans fehlt');
+        }
+        $photo = $this->createStatementScan($font, 3, 70);
+
+        $output = $this->tempFiles[] = sys_get_temp_dir() . '/pdftk-ocrhelper-' . bin2hex(random_bytes(8)) . '.pdf';
+        $sidecar = $this->tempFiles[] = $output . '.txt';
+        $messages = null;
+        $skipped = null;
+        $this->assertTrue(PDFOcrHelper::makeSearchable($photo, $output, false, 'deu', null, $sidecar, $messages, null, $skipped), 'ocrmypdf: ' . implode("\n", $messages ?? []));
+
+        $this->assertSame([], $skipped);
+        $this->assertStringContainsString('Musterstrasse', (string) file_get_contents($sidecar), 'Die Textausgabe stammt vom lesbaren Lauf');
+        $this->assertStringContainsString('Musterstrasse', PdfProbe::pageText($output, 1), 'und die Textebene ebenso');
+    }
+
+    /**
      * A4-Seite (300 dpi) mit Buchungszeilen in einer TrueType-Schrift, um
      * $angle Grad gedreht, als Bild-PDF.
+     *
+     * @param int<0, 255> $paper Helligkeit des Papiers (und der Umgebung)
      */
-    private function createStatementScan(string $font, int $angle): string {
+    private function createStatementScan(string $font, int $angle, int $paper = 255): string {
         $image = imagecreatetruecolor(2480, 3508);
-        $white = (int) imagecolorallocate($image, 255, 255, 255);
+        $white = (int) imagecolorallocate($image, $paper, $paper, $paper);
         $black = (int) imagecolorallocate($image, 0, 0, 0);
         imagefilledrectangle($image, 0, 0, 2479, 3507, $white);
         imagettftext($image, 44, 0, 200, 300, $black, $font, 'Kontoauszug Nr. 4711 vom 31.10.2026');
@@ -189,6 +217,9 @@ class PDFOcrHelperTest extends BaseTestCase {
             imagettftext($image, 30, 0, 200, 500 + $line * 110, $black, $font, $text);
         }
         $rotated = imagerotate($image, (float) $angle, $white);
+        $this->assertNotFalse($rotated);
+        // Drehen vergrößert das Bild: auf Blattgröße zurückschneiden, sonst bleibt neben dem Papier weißer Rand
+        $rotated = imagecrop($rotated, ['x' => intdiv(imagesx($rotated) - 2480, 2), 'y' => intdiv(imagesy($rotated) - 3508, 2), 'width' => 2480, 'height' => 3508]);
         $this->assertNotFalse($rotated);
 
         $png = $this->tempFiles[] = sys_get_temp_dir() . '/pdftk-ocrhelper-' . bin2hex(random_bytes(8)) . '.png';
