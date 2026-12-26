@@ -19,8 +19,8 @@ use PDFToolkit\Config\Config;
 use PDFToolkit\Entities\PageSize;
 
 /**
- * Pixelgrenze der Rasterwege (seit 0.32.1) - der Wert an dieser einen Stelle,
- * wie die Zeitgrenzen in {@see ToolTimeout}.
+ * Pixelgrenze der Rasterwege (seit 0.32.1) und ihre Seitengrenze (seit 0.44.0) -
+ * die Werte an dieser einen Stelle, wie die Zeitgrenzen in {@see ToolTimeout}.
  *
  * pdfinfo nennt als Seitengröße die CropBox, pdftoppm rastert ohne -cropbox
  * die MediaBox. Eine 1,6-KB-PDF mit A4-CropBox und 9000 x 9000 pt MediaBox
@@ -39,8 +39,14 @@ use PDFToolkit\Entities\PageSize;
  *
  * Sind die Seitenmaße nicht lesbar, wird nicht gerastert.
  *
- * Konfiguration: `PDFSettings.raster_max_pixels` (Pixel je Seite), für einen
- * Prozess vorrangig {@see configure()}.
+ * Eine PDF von 200 KB kann 20.000 leere Seiten tragen; jede kostet ein Seitenbild
+ * im Temp-Ordner und einen Tesseract-Lauf. Mehr als {@see maxPages()} Seiten auf
+ * einmal werden deshalb abgelehnt, nicht gekürzt: Ein stiller Schnitt sähe aus wie
+ * das ganze Dokument. Wer einen Seitenbereich angibt, für den zählt nur dieser.
+ *
+ * Konfiguration: `PDFSettings.raster_max_pixels` (Pixel je Seite) und
+ * `PDFSettings.raster_max_pages`, für einen Prozess vorrangig {@see configure()}
+ * und {@see configureMaxPages()}.
  */
 final class RasterLimit {
     use ErrorLog;
@@ -61,8 +67,17 @@ final class RasterLimit {
      */
     public const MIN_DPI = 1.0;
 
+    /**
+     * Vorgabe: 1000 Seiten je Lauf. Mit den Fristen aus {@see ToolTimeout} (10 s je
+     * Seite) reicht das Rastern noch unter dessen Obergrenze von 4 Stunden.
+     */
+    public const int DEFAULT_MAX_PAGES = 1000;
+
     /** Pixelgrenze aus configure(), vorrangig vor der Konfiguration */
     private static ?int $configuredMaxPixels = null;
+
+    /** Seitengrenze aus configureMaxPages(), vorrangig vor der Konfiguration */
+    private static ?int $configuredMaxPages = null;
 
     /**
      * Setzt die Pixelgrenze für diesen Prozess, vorrangig vor
@@ -78,10 +93,24 @@ final class RasterLimit {
     }
 
     /**
-     * Setzt die Einstellung aus configure() zurück (Tests).
+     * Setzt die Seitengrenze für diesen Prozess, vorrangig vor
+     * `PDFSettings.raster_max_pages`; null kehrt zur Konfiguration zurück.
+     *
+     * @throws InvalidArgumentException bei einer Grenze unter 1
+     */
+    public static function configureMaxPages(?int $maxPages): void {
+        if ($maxPages !== null && $maxPages < 1) {
+            self::logErrorAndThrow(InvalidArgumentException::class, 'Die Seitengrenze zum Rastern muss mindestens 1 sein.');
+        }
+        self::$configuredMaxPages = $maxPages;
+    }
+
+    /**
+     * Setzt die Einstellungen aus configure() und configureMaxPages() zurück (Tests).
      */
     public static function reset(): void {
         self::$configuredMaxPixels = null;
+        self::$configuredMaxPages = null;
     }
 
     /**
@@ -91,20 +120,29 @@ final class RasterLimit {
      * abschalten lässt sich die Grenze nicht, nur anheben.
      */
     public static function maxPixels(): int {
-        if (self::$configuredMaxPixels !== null) {
-            return self::$configuredMaxPixels;
-        }
+        return self::$configuredMaxPixels ?? Config::getInstance()->positiveInt('raster_max_pixels', self::DEFAULT_MAX_PIXELS);
+    }
 
-        $configured = Config::getInstance()->getConfig('PDFSettings', 'raster_max_pixels');
-        if ($configured === null) {
-            return self::DEFAULT_MAX_PIXELS;
-        }
-        if (!is_numeric($configured) || (int) $configured < 1) {
-            self::logWarning('PDFSettings.raster_max_pixels ist keine positive Zahl, es gilt die Vorgabe', ['value' => $configured, 'default' => self::DEFAULT_MAX_PIXELS]);
-            return self::DEFAULT_MAX_PIXELS;
-        }
+    /**
+     * Höchstzahl Seiten je Raster- oder OCR-Lauf: configureMaxPages(), sonst
+     * `PDFSettings.raster_max_pages`, sonst {@see DEFAULT_MAX_PAGES}; für
+     * unbrauchbare Werte gilt dasselbe wie bei {@see maxPixels()}.
+     */
+    public static function maxPages(): int {
+        return self::$configuredMaxPages ?? Config::getInstance()->positiveInt('raster_max_pages', self::DEFAULT_MAX_PAGES);
+    }
 
-        return (int) $configured;
+    /**
+     * Grund, einen Lauf über $pages Seiten abzulehnen; null, wenn {@see maxPages()} ihn zulässt.
+     */
+    public static function pageLimitError(string $pdfPath, int $pages): ?string {
+        $limit = self::maxPages();
+        if ($pages <= $limit) {
+            return null;
+        }
+        $error = "Zu viele Seiten zum Rastern: {$pages}, erlaubt sind {$limit}";
+
+        return self::logErrorAndReturn($error, $error, ['path' => $pdfPath]);
     }
 
     /**
@@ -139,13 +177,23 @@ final class RasterLimit {
      * CropBox - auch wenn mit -cropbox gerastert wird.
      *
      * @param int $lastPage Letzte Seite; 0 = bis zur letzten
-     * @return float|null null, wenn die Seitenmaße nicht lesbar sind oder eine
-     *                    Seite selbst mit {@see MIN_DPI} zu groß wäre - dann nicht rastern
+     * @param string|null $error Referenz: Grund, wenn nicht gerastert werden darf, sonst null
+     * @param-out string|null $error
+     * @return float|null null, wenn die Seitenmaße nicht lesbar sind, der Bereich mehr als
+     *                    {@see maxPages()} Seiten hat oder eine Seite selbst mit
+     *                    {@see MIN_DPI} zu groß wäre - dann nicht rastern
      */
-    public static function dpiFor(string $pdfPath, float $dpi, int $firstPage = 1, int $lastPage = 0): ?float {
+    public static function dpiFor(string $pdfPath, float $dpi, int $firstPage = 1, int $lastPage = 0, ?string &$error = null): ?float {
+        $error = null;
         $pages = PDFHelper::getAllPageBoxes($pdfPath, $firstPage, $lastPage);
         if ($pages === []) {
-            return self::logErrorAndReturn(null, 'Seitenmaße nicht lesbar, es wird nicht gerastert', ['path' => $pdfPath, 'first' => $firstPage, 'last' => $lastPage]);
+            $error = 'Seitenmaße nicht lesbar, es wird nicht gerastert';
+
+            return self::logErrorAndReturn(null, $error, ['path' => $pdfPath, 'first' => $firstPage, 'last' => $lastPage]);
+        }
+        $error = self::pageLimitError($pdfPath, count($pages));
+        if ($error !== null) {
+            return null;
         }
 
         $result = $dpi;
@@ -153,7 +201,9 @@ final class RasterLimit {
             $size = $boxes->largest();
             $pageDpi = self::dpiForSize($size, $result);
             if ($pageDpi === null) {
-                return self::logErrorAndReturn(null, 'Seite ist zu groß zum Rastern, es wird nicht gerastert', [
+                $error = 'Seite ist zu groß zum Rastern, es wird nicht gerastert';
+
+                return self::logErrorAndReturn(null, $error, [
                     'path' => $pdfPath,
                     'page' => $page,
                     'widthPt' => $size->widthPt,

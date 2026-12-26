@@ -46,6 +46,9 @@ final class TesseractReader implements PDFReaderInterface {
      */
     public const OMP_SINGLE_THREAD = 'OMP_THREAD_LIMIT=1';
 
+    /** Steht zwischen je zwei Seiten; seit 0.44.0 behält auch eine leere Seite ihren Abschnitt. */
+    public const string PAGE_SEPARATOR = "\n\n--- Seite ---\n\n";
+
     /**
      * Bilder (JPG/PNG/TIFF) erst ab dieser Schräglage in Grad gerade richten.
      * Das Drehen eines schon geraden Bildes tastet es neu ab und verwischt
@@ -155,7 +158,8 @@ final class TesseractReader implements PDFReaderInterface {
 
     /**
      * @param array<string, mixed> $options
-     * @return string|null Text; '' = gelesen, aber keine Schrift; null = gescheitert
+     * @return string|null Text, die Seiten einer PDF durch {@see PAGE_SEPARATOR} getrennt;
+     *                     '' = gelesen, aber keine Schrift; null = gescheitert
      */
     public function extractText(string $pdfPath, array $options = []): ?string {
         if (!$this->isAvailable()) {
@@ -556,7 +560,10 @@ final class TesseractReader implements PDFReaderInterface {
             'deskew' => $this->preprocessImages,
             'denoise' => $this->denoise,
         ];
-        if (!$isPdf) {
+        if ($isPdf) {
+            // Texte aus der Zeit vor 0.44.0 ließen leere Seiten aus
+            $cacheParameters['blankPages'] = true;
+        } else {
             $cacheParameters['deskewMinAngle'] = self::IMAGE_DESKEW_MIN_ANGLE;
         }
         $cached = OcrCache::get($pdfPath, 'tesseract', $cacheParameters);
@@ -577,9 +584,9 @@ final class TesseractReader implements PDFReaderInterface {
             if ($isPdf) {
                 // 1. PDF zu PNG konvertieren - unter der Pixelgrenze: eine übergroße
                 // MediaBox senkt die Auflösung, statt Gigabytes je Seite zu belegen
-                $rasterDpi = RasterLimit::dpiFor($pdfPath, $dpi);
+                $rasterDpi = RasterLimit::dpiFor($pdfPath, $dpi, error: $reason);
                 if ($rasterDpi === null) {
-                    $this->logWarning("Seitenmaße nicht lesbar oder Seite zu groß, keine OCR: $pdfPath");
+                    $this->logWarning("$reason, keine OCR: $pdfPath");
                     return null;
                 }
                 $command = $this->config->buildCommand('pdftoppm', [
@@ -674,18 +681,17 @@ final class TesseractReader implements PDFReaderInterface {
                     $this->logWarning("Tesseract auf Seite $page " . TesseractPageOcr::exitReason($exitCode) . ", kein Teilergebnis für: $pdfPath");
                     return null;
                 }
+                // Auch eine leere Seite behält ihren Abschnitt: Die Trenner zählen die Seiten.
                 $pageText = File::read($textFile);
-                if (trim($pageText) !== '') {
-                    $allText[] = $pageText;
-                }
+                $allText[] = trim($pageText, " \n\r\t\v\0\f") === '' ? '' : $pageText;
             }
 
-            if (empty($allText)) {
+            if (implode('', $allText) === '') {
                 $this->logDebug("Tesseract ($language, PSM=$psm, DPI=$dpi) extracted no text from: $pdfPath");
                 return '';
             }
 
-            $text = implode("\n\n--- Seite ---\n\n", $allText);
+            $text = implode(self::PAGE_SEPARATOR, $allText);
 
             $this->logDebug("Tesseract ($language, PSM=$psm, DPI=$dpi) extracted " . strlen($text) . " chars from " . count($pages) . " pages");
 

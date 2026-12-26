@@ -285,4 +285,37 @@ final class PDFHelperTest extends BaseTestCase {
         $this->assertIsString($desc);
         $this->assertNotEmpty($desc);
     }
+
+    public function test_seitenmasse_gelten_fuer_die_genannte_seite(): void {
+        // A4 hoch, A3 quer, A4 hoch mit Anzeigedrehung
+        $path = PdfProbe::boxed(sys_get_temp_dir() . '/pdfhelper-masse-' . bin2hex(random_bytes(6)) . '.pdf', [
+            ['media' => '0 0 595 842'],
+            ['media' => '0 0 1191 842'],
+            ['media' => '0 0 595 842', 'rotate' => 90],
+        ]);
+
+        try {
+            $this->assertSame([595.0, 842.0], [PDFHelper::getPageSize($path)?->widthPt, PDFHelper::getPageSize($path)?->heightPt]);
+            $second = PDFHelper::getPageSize($path, 2);
+            $this->assertSame([1191.0, 842.0, 2], [$second?->widthPt, $second?->heightPt, $second?->pageNumber]);
+            $this->assertEquals(PDFHelper::getAllPageSizes($path), [1 => PDFHelper::getPageSize($path), 2 => $second, 3 => PDFHelper::getPageSize($path, 3)]);
+
+            $this->assertTrue(PDFHelper::isPortrait($path, 1));
+            $this->assertTrue(PDFHelper::isLandscape($path, 2));
+            $this->assertTrue(PDFHelper::isLandscape($path, 3), 'Gedreht angezeigt liegt A4 quer');
+            $this->assertSame([PaperFormat::A4, PaperFormat::A3, PaperFormat::A4], array_map(static fn (int $page): ?PaperFormat => PDFHelper::detectFormat($path, $page), [1, 2, 3]));
+            $this->assertTrue(PDFHelper::isFormat($path, PaperFormat::A3, 2));
+            $this->assertFalse(PDFHelper::isFormat($path, PaperFormat::A4, 2));
+
+            $this->assertNull(PDFHelper::getPageSize($path, 4), 'Seite gibt es nicht');
+        } finally {
+            unlink($path);
+        }
+    }
+
+    public function test_seiten_eines_textes(): void {
+        $this->assertSame(['eins', '', 'drei'], PDFHelper::textPages("eins\f\fdrei\f"), 'Der letzte Seitenvorschub beendet die letzte Seite');
+        $this->assertSame(['eins', 'zwei'], PDFHelper::textPages("eins\fzwei"));
+        $this->assertSame(['eins', ''], PDFHelper::textPages("eins\f\f"), 'Eine leere letzte Seite zählt');
+    }
 }

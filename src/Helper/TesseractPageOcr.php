@@ -24,8 +24,8 @@ use Throwable;
  * PDF (pdftoppm), entzerrt sie wie der Textpfad und lässt Tesseract je Seite
  * eine TSV-Ausgabe schreiben. Gemeinsame Pipeline für die zeilentreue
  * Rekonstruktion ({@see PDFBboxLayoutHelper::ocrRowAlignedText()}) und die
- * Wortboxen ({@see PDFWordBoxHelper::fromOcr()}). Seit 0.32.1 unter der
- * Pixelgrenze von {@see RasterLimit}.
+ * Wortboxen ({@see PDFWordBoxHelper::fromOcr()}). Unter der Pixel- und der
+ * Seitengrenze von {@see RasterLimit}.
  */
 final class TesseractPageOcr {
     use ErrorLog;
@@ -57,9 +57,9 @@ final class TesseractPageOcr {
         try {
             // Pixelgrenze: eine übergroße MediaBox senkt die Auflösung, statt Gigabytes je Seite zu belegen.
             // Gerastert wird die MediaBox wie bisher - in ihren Koordinaten liegen auch die Wortboxen aus pdftotext.
-            $rasterDpi = RasterLimit::dpiFor($pdfPath, $dpi);
+            $rasterDpi = RasterLimit::dpiFor($pdfPath, $dpi, error: $reason);
             if ($rasterDpi === null) {
-                return ['pages' => [], 'error' => "Seitenmaße nicht lesbar oder Seite zu groß zum Rastern: {$pdfPath}"];
+                return ['pages' => [], 'error' => "{$reason}: {$pdfPath}"];
             }
             $renderCmd = $config->buildCommand('pdftoppm', [
                 '[DPI]' => RasterLimit::format($rasterDpi),

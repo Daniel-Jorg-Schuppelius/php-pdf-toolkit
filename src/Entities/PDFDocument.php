@@ -26,6 +26,12 @@ final readonly class PDFDocument {
     /** Metadaten-Schlüssel: keine Texterkennung lief durch ({@see ocrFailed()}) */
     public const META_OCR_FAILED = 'ocrFailed';
 
+    /** Metadaten-Schlüssel: Seiten, deren Text aus der Texterkennung stammt, neben Seiten mit Textebene */
+    public const string META_OCR_PAGES = 'ocrPages';
+
+    /** Metadaten-Schlüssel: Seiten, die sich nicht lesen ließen ({@see unreadPages()}) */
+    public const string META_UNREAD_PAGES = 'unreadPages';
+
     /**
      * @param array<string, mixed> $metadata
      * @param array<string, array{text: ?string, isScanned: bool}> $alternatives
@@ -55,10 +61,24 @@ final readonly class PDFDocument {
     /**
      * Ob der Text fehlt, weil die Texterkennung gescheitert ist (Zeitgrenze,
      * abgebrochener Prozess, übersprungene Seite, kein OCR-Programm). Fehlt der
-     * Text sonst, ist das Dokument gelesen worden und trägt keine Schrift.
+     * Text sonst, ist das Dokument gelesen worden und trägt keine Schrift. Fehlen
+     * nur einzelne Seiten, nennt sie {@see unreadPages()}.
      */
     public function ocrFailed(): bool {
         return !$this->hasText() && $this->getMeta(self::META_OCR_FAILED) === true;
+    }
+
+    /**
+     * Seiten ohne Textebene, an denen die Texterkennung scheiterte, während der
+     * Text der übrigen vorliegt (seit 0.44.0): Der Text ist dann unvollständig.
+     * Eine leere Seite gehört nicht dazu.
+     *
+     * @return list<int> Seitennummern (1-basiert), leer bei vollständigem Text
+     */
+    public function unreadPages(): array {
+        $pages = $this->getMeta(self::META_UNREAD_PAGES);
+
+        return is_array($pages) ? array_values(array_filter($pages, is_int(...))) : [];
     }
 
     /**

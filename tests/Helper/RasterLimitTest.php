@@ -15,7 +15,8 @@ namespace Tests\Helper;
 use InvalidArgumentException;
 use PDFToolkit\Entities\PageSize;
 use PDFToolkit\Enums\PaperFormat;
-use PDFToolkit\Helper\{PDFHelper, PDFOcrHelper, PDFOptimizeHelper, PDFPageHelper, RasterLimit, TesseractPageOcr};
+use PDFToolkit\Helper\{BarcodeHelper, PDFHelper, PDFOcrHelper, PDFOptimizeHelper, PDFPageHelper, RasterLimit, TesseractPageOcr};
+use PDFToolkit\Readers\TesseractReader;
 use Tests\Contracts\BaseTestCase;
 
 /**
@@ -296,6 +297,64 @@ final class RasterLimitTest extends BaseTestCase {
         if (PDFOptimizeHelper::isPdfAAvailable()) {
             $this->assertFalse(PDFOptimizeHelper::toPdfA($bomb, $this->workDir . '/pdfa.pdf'));
             $this->assertFileDoesNotExist($this->workDir . '/pdfa.pdf');
+        }
+    }
+
+    // ----------------------------------------------------------- Seitengrenze
+
+    public function test_page_limit_comes_from_the_settings_and_can_be_overridden(): void {
+        $this->assertSame(RasterLimit::DEFAULT_MAX_PAGES, RasterLimit::maxPages());
+        $this->assertSame(1000, RasterLimit::DEFAULT_MAX_PAGES);
+
+        RasterLimit::configureMaxPages(5);
+        $this->assertSame(5, RasterLimit::maxPages());
+
+        RasterLimit::configureMaxPages(null);
+        $this->assertSame(RasterLimit::DEFAULT_MAX_PAGES, RasterLimit::maxPages());
+
+        $this->expectException(InvalidArgumentException::class);
+        RasterLimit::configureMaxPages(0);
+    }
+
+    /** Eine kleine Datei mit vielen leeren Seiten, gegen die Vorgabe */
+    public function test_page_bomb_is_refused_before_rendering(): void {
+        $this->requirePoppler();
+        $bomb = $this->pdf('bomb.pdf', array_fill(0, 1001, self::A4));
+
+        $ocr = TesseractPageOcr::tsvPerPage($bomb, 'eng', 300, 6);
+
+        $this->assertSame([], $ocr['pages']);
+        $this->assertStringContainsString('Zu viele Seiten zum Rastern: 1001, erlaubt sind 1000', (string) $ocr['error']);
+        $this->assertNull(RasterLimit::dpiFor($bomb, 300, error: $error));
+        $this->assertStringContainsString('Zu viele Seiten', (string) $error);
+    }
+
+    public function test_every_raster_path_refuses_too_many_pages(): void {
+        $this->requirePoppler();
+        RasterLimit::configureMaxPages(2);
+        $pdf = $this->pdf('three.pdf', array_fill(0, 3, self::A4));
+
+        $this->assertSame([], PDFPageHelper::renderPages($pdf, $this->workDir . '/all', 'png', 24));
+        $this->assertNull((new TesseractReader)->extractText($pdf, ['language' => 'eng']));
+        $this->assertNull(PDFPageHelper::toBlackAndWhite($pdf, $this->workDir . '/bw.pdf', 72));
+        $this->assertFileDoesNotExist($this->workDir . '/bw.pdf');
+        $this->assertSame([], BarcodeHelper::scanPages($pdf, failedPages: $failed));
+        $this->assertSame([1, 2, 3], $failed);
+        $this->assertFalse(PDFOcrHelper::makeSearchable($pdf, $this->workDir . '/ocr.pdf', true, 'eng', null, null, $messages));
+        $this->assertStringContainsString('Zu viele Seiten', $messages[0]);
+    }
+
+    public function test_page_limit_counts_only_the_requested_pages(): void {
+        $this->requirePoppler();
+        RasterLimit::configureMaxPages(2);
+        $pdf = $this->pdf('three.pdf', array_fill(0, 3, self::A4));
+
+        $this->assertCount(2, PDFPageHelper::renderPages($pdf, $this->workDir . '/range', 'png', 24, 2, 3));
+        // Miniaturen zeigen wie bisher die ersten Seiten
+        $this->assertCount(2, PDFPageHelper::thumbnails($pdf, $this->workDir . '/thumbs'));
+        if (BarcodeHelper::isAvailable()) {
+            BarcodeHelper::scanPages($pdf, [1, 3], failedPages: $failed);
+            $this->assertSame([], $failed);
         }
     }
 }

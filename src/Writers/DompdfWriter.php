@@ -24,6 +24,9 @@ use PDFToolkit\Enums\PDFWriterType;
  *
  * Konvertiert HTML zu PDF mit reinem PHP.
  * Gute Unterstützung für CSS, ideal für einfache bis mittlere Layouts.
+ *
+ * Ein <script> im HTML kommt seit 0.44.0 nicht in die PDF; wie beim
+ * WkhtmltopdfWriter schaltet 'disable_javascript' => false das ab.
  */
 final class DompdfWriter implements PDFWriterInterface {
     use ErrorLog;
@@ -124,6 +127,10 @@ final class DompdfWriter implements PDFWriterInterface {
         $dompdfOptions->set('isRemoteEnabled', $options['remote_enabled'] ?? false);
         $dompdfOptions->set('defaultFont', $options['default_font'] ?? 'DejaVu Sans');
         $dompdfOptions->set('isFontSubsettingEnabled', $options['font_subsetting'] ?? true);
+        // Dompdf schriebe sonst jedes <script> aus dem HTML als Dokument-JavaScript in die PDF:
+        // Es liefe beim Empfänger, unter dem Absender des Erstellers. Eingebettetes PHP bleibt immer aus.
+        $dompdfOptions->set('isJavascriptEnabled', !($options['disable_javascript'] ?? true));
+        $dompdfOptions->set('isPhpEnabled', false);
 
         // Temporäres Verzeichnis
         if (isset($options['temp_dir'])) {

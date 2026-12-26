@@ -81,7 +81,8 @@ final class OcrFailedPageTest extends BaseTestCase {
         $this->tesseract('*page-2.png) : > "$2.txt"; printf "level\n" > "$2.tsv"; exit 0;;');
 
         $this->assertSame([
-            'text' => "Wort1\n\n\n--- Seite ---\n\nWort3\n",
+            // Der leere Abschnitt bleibt: Wort3 steht auf Seite 3
+            'text' => "Wort1\n\n\n--- Seite ---\n\n\n\n--- Seite ---\n\nWort3\n",
             'rows' => "Wort1\nWort3",
             'boxPages' => [1, 3],
             'cacheFiles' => 4,

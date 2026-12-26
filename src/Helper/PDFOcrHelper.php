@@ -40,6 +40,7 @@ use PDFToolkit\Readers\TesseractReader;
  * Seit 0.32.1 startet ocrmypdf nur, wenn jede zu erkennende Seite mit
  * {@see RasterLimit::OCRMYPDF_DPI} unter der Pixelgrenze bleibt
  * ({@see RasterLimit::fits()}); die Auflösung lässt sich OCRmyPDF nicht vorgeben.
+ * Über {@see RasterLimit::maxPages()} Seiten startet es ebenfalls nicht.
  *
  * Scheitert Tesseract an einer Seite (Zeitgrenze je Seite, Bild zu groß),
  * übernimmt ocrmypdf sie ohne Text und endet trotzdem mit 0. Nur die
@@ -113,6 +114,11 @@ final class PDFOcrHelper {
         $language = TesseractDataHelper::resolveModels($language);
         if (!File::exists($inputPath)) {
             $messages[] = 'Eingabe fehlt: ' . basename($inputPath);
+            return false;
+        }
+        $tooManyPages = RasterLimit::pageLimitError($inputPath, $pages !== null ? count($pages) : PDFHelper::getPageCount($inputPath));
+        if ($tooManyPages !== null) {
+            $messages[] = $tooManyPages;
             return false;
         }
         // OCRmyPDF wählt die Auflösung selbst (Seiten mit Text oder Vektorinhalt

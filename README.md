@@ -13,14 +13,15 @@ A PHP 8.3+ library for extracting text from PDF documents and creating PDFs with
   - `OCRmyPDF` - High-quality OCR with preprocessing
 
 - **Automatic Reader Selection** - Tries text extraction first, falls back to OCR if needed
+- **Mixed Documents (since 0.44.0)** - A letter with a text layer followed by scanned pages is read completely: only the pages without a usable text layer go through OCR, the text keeps the page order (see [Text Extraction](#text-extraction))
 - **Caching** - Extracted text is cached to avoid redundant processing
 - **Language Support** - Configurable OCR languages (German + English by default)
 
 ### PDF Creation (Writers)
 
 - **Multiple PDF Writers** with automatic fallback:
-  - `Dompdf` - HTML to PDF conversion (pure PHP, LGPL)
-  - `TCPDF` - Programmatic PDF creation (pure PHP, LGPL)
+  - `Dompdf` - HTML to PDF conversion (pure PHP, LGPL). Since 0.44.0 a `<script>` in the HTML no longer ends up as document JavaScript in the PDF, unless `disable_javascript => false` is passed; embedded PHP is always off
+  - `TCPDF` - Programmatic PDF creation (pure PHP, LGPL). Since 0.44.0 local images referenced by the HTML (also inside SVG and as list symbols) are only loaded from the directories in the option `chroot` (a path or a list, the same option as for Dompdf); without it only images embedded as `data:` URIs are drawn. Before, the fallback from Dompdf to TCPDF lifted Dompdf's file restriction
   - `wkhtmltopdf` - High-quality HTML rendering via WebKit (external tool); since 0.34.0 always called with `--disable-local-file-access` and, unless `disable_javascript => false` is passed, `--disable-javascript`. Directories the HTML may load images or fonts from are named in the option `allow_local_paths`
 
 - **Automatic Writer Selection** - Uses the first available writer by priority
@@ -49,7 +50,7 @@ A PHP 8.3+ library for extracting text from PDF documents and creating PDFs with
 - **OCR layer by construction** - `PDFHelper::hasInvisibleTextOverImage($pdf, $page = 1)` tells whether a page draws invisible text (render mode 3) over an image and no visible text - the build of every OCR text layer, whatever produced it (`mutool trace`, since 0.34.0)
 - **Metadata** - `PDFMetadataHelper` sets or clears the Info dictionary (and drops stale XMP); reading stays in `PDFHelper::getMetadata()`
 - **Bookmarks** - `PDFOutlineHelper::set()` replaces the outline with one level of bookmarks (page and title, in page order) and opens the file with the bookmark pane. Needs `mutool`
-- **Attachments** - `PDFAttachmentHelper` lists and extracts embedded files (`pdfdetach`, poppler) and embeds files (`attach`, EmbeddedFiles name tree; a file of the same name is replaced). The ZUGFeRD invoice XML keeps its own reader. Since 0.34.0 `extractOne($pdf, $number, $target)` saves one file by its number under a path the caller chooses (`pdfdetach -save`), so the embedded name never touches the file system; `extractAll()` and `ZugferdReader` work the same way (`extractAll()` writes `attachment-001.bin`, `attachment-002.bin`, ... in the order of `list()`)
+- **Attachments** - `PDFAttachmentHelper` lists and extracts embedded files (`pdfdetach`, poppler) and embeds files (`attach`, EmbeddedFiles name tree; a file of the same name is replaced). The ZUGFeRD invoice XML keeps its own reader. Since 0.34.0 `extractOne($pdf, $number, $target)` saves one file by its number under a path the caller chooses (`pdfdetach -save`), so the embedded name never touches the file system; `extractAll()` and `ZugferdReader` work the same way (`extractAll()` writes `attachment-001.bin`, `attachment-002.bin`, ... in the order of `list()`). Since 0.44.0 the unpacked size is limited, see [Attachment limits](#attachment-limits-since-0440)
 - **Sanitize** - `PDFSanitizeHelper::flatten()` burns form fields and annotations into the page content (Ghostscript), `sanitize()` removes annotations, links, forms, JavaScript and actions, embedded files (since 0.34.0 also where they hang on `/AF`, as in ZUGFeRD / PDF/A-3), private application data and thumbnails (`PieceInfo`, `Thumb`), the content of hidden layers, or bookmarks (`mutool`). Visible page content stays untouched
 - **Phantom spaces** - `PDFPhantomSpaceHelper::removePhantomSpaces()` removes space glyphs that do not advance (the next glyph starts where the space starts) from the text layer of pages and form XObjects (`mutool`, `data/mupdf/pdf-phantom-spaces.js`). Some producers - e.g. the PDF24 printer driver for Word's optional hyphens - emit one at every hyphenation point; `pdftotext` drops them by position, LibreOffice and MuPDF/pdf2docx keep them ("In halts ver zeich nis"). Before that it adds the space to a ToUnicode table that maps every shown code except the space, if all its entries follow one fixed offset (SkyPDF: code + 0x1D = Unicode); without it MuPDF reads U+FFFD and pdf2docx glues all words together. The pages render identically; the output is written only if something was removed or added. Meant as a pre-step for tools that take the text layer literally (PDF to DOCX/ODT)
 - **Unnamed fonts** - `PDFFontNameHelper::nameUnnamedFonts()` gives embedded fonts whose name is only a hex string (SkyPDF: `AAAAAB+FEF852ED92C-Roman`) the name of the standard font with matching widths: Arial, Times New Roman or Courier New, regular or bold (`mutool`, `data/mupdf/pdf-font-names.js`). Layout importers such as pdf2docx copy the font name into the DOCX; Word does not know a hex name, substitutes a serif font with other widths, and every page overflows. The pages render identically; the output is written only if a font was renamed. Meant as a pre-step for tools that copy font names (PDF to DOCX/ODT).
@@ -144,6 +145,16 @@ $document = $registry->extractTextOnly('/path/to/bankstatement.pdf', [
 ]);
 ```
 
+**Documents with text pages and scanned pages (since 0.44.0)** - `extractText()` checks every page of the text layer. Pages without text, or with fewer than `PDFHelper::MIN_EMBEDDED_CHARS` (20) characters next to an image (a stamp on a scan), are read by OCR in one run; empty pages are recognised beforehand and cost no OCR. The result carries every page in order, each ended by a form feed as `pdftotext` writes it; `isScanned` is `true`, `reader` stays `pdftotext`, and the metadata entry `ocrPages` lists the pages read by OCR. A document whose pages all have text is not read twice.
+
+```php
+if ($document->unreadPages() !== []) {
+    // Text is there, but OCR failed on these pages - ocrFailed() is only true without any text
+}
+```
+
+`extractWithSelectiveOcr()` also replaces pages whose text layer scores badly and reports unread pages the same way. Not covered: text delivered by PDFBox or a `preferredReader`, `extractTextOnly()`, and scanned pages whose own text layer has 20 characters or more. `TesseractReader` separates pages by `TesseractReader::PAGE_SEPARATOR`; since 0.44.0 an empty page keeps its (empty) section, so sections and page numbers match.
+
 ### PDF Creation
 
 ```php
@@ -230,9 +241,20 @@ Every external tool runs through `CommonToolkit\Helper\Shell` with a time limit 
 | `VERAPDF` | 300 s | veraPDF (PDF/A compliance) |
 | `PDFCRAFT` | 120 s | PdfCraft CLI (PDF/A fallback) |
 
-Scaled limits are capped at 4 h (`ToolTimeout::MAX`) and never drop below `Shell::getDefaultTimeout()`, so `Shell::setDefaultTimeout(…)` in a worker raises them for long OCR runs. When a limit is hit, the whole process tree is killed and the call reports a failure — OCR never returns the text of the remaining pages as a result, and neither does it when a page fails for any other reason (non-zero exit code, missing output, fewer rendered pages than the PDF has) - nothing is cached then; an empty page is not a failure; the optimizer and single-page rendering also remove a half-written output file. `PDFOptimizeHelper::compress()` tells a failure (including a time-out) apart from "nothing saved" through its optional by-reference parameter `$failed`.
+Scaled limits are capped at 4 h (`ToolTimeout::MAX`) and never drop below `Shell::getDefaultTimeout()`, so `Shell::setDefaultTimeout(…)` in a worker raises them for long OCR runs. When a limit is hit, the whole process tree is killed and the call reports a failure — an OCR reader never returns the text of the remaining pages as a result, and neither does it when a page fails for any other reason (non-zero exit code, missing output, fewer rendered pages than the PDF has) - nothing is cached then; an empty page is not a failure; the optimizer and single-page rendering also remove a half-written output file. `PDFOptimizeHelper::compress()` tells a failure (including a time-out) apart from "nothing saved" through its optional by-reference parameter `$failed`.
 
 `phpstan.neon.dist` includes the common-toolkit rule that reports direct process calls (`exec`, `proc_open`, backticks, Symfony Process …) outside `Shell`.
+
+### Attachment limits (since 0.44.0)
+
+Embedded files are compressed: a PDF of 300 KB can unpack to 300 MB on disk, and reading the result into memory ends the process before it can clean up. `PDFToolkit\Helper\AttachmentLimit` holds two limits:
+
+| Setting (`PDFSettings`) | Default | Applies to |
+| ----------------------- | ------- | ---------- |
+| `attachment_max_bytes` | 256 MiB | Files written by `PDFAttachmentHelper::extractOne()`; for `extractAll()` the sum of all attachments |
+| `attachment_max_content_bytes` | 20 MiB | Contents `ZugferdReader` returns as a string (`extractInvoice()`, `extractInvoiceXml()`, `extractAttachment()`) and reads to recognise an invoice (`isZugferdPdf()`) |
+
+`pdfdetach` runs under a file size limit (`ulimit -f`), so a larger file is cut off while it is written; it is deleted and nothing stays in the temp directory. Under Windows the size is only checked afterwards. The methods return `false`, `[]` or `null` as for any other failure; their last parameter `$failure` names the reason (`AttachmentFailure::TooLarge` or `Unreadable`). For `extractAll()` it also tells a failure from a file without attachments (`null`). `AttachmentLimit::configure($maxBytes, $maxContentBytes)` sets both limits for one process; they can be raised, not switched off.
 
 ### Raster limits (since 0.32.1)
 
@@ -246,10 +268,11 @@ Scaled limits are capped at 4 h (`ToolTimeout::MAX`) and never drop below `Shell
 If the boxes cannot be read (pdfinfo fails or prints `inf`), nothing is rasterised.
 
 - **Limit** - `PDFSettings.raster_max_pixels`, default 150 000 000 pixels per page (`RasterLimit::DEFAULT_MAX_PIXELS`). A0 at 300 dpi (139 MP) and A1 through OCRmyPDF (124 MP at 400 dpi) pass; A0 and larger is refused for OCRmyPDF. `pdftoppm` needs a little under 4 bytes per pixel: the 9000 pt page above, rendered at the limit (12247 × 12247 pixels, 98 dpi), took 0.6 GB. `RasterLimit::configure($maxPixels)` sets the limit for one process. It can be raised, not switched off; a value that is not a positive number counts as the default.
+- **Page limit (since 0.44.0)** - `PDFSettings.raster_max_pages`, default 1000 pages per run (`RasterLimit::DEFAULT_MAX_PAGES`, for one process `RasterLimit::configureMaxPages()`). A PDF of 200 KB can carry 20 000 empty pages, and each costs an image in the temp directory and a Tesseract run. A run over more pages is refused, not shortened: `renderPages()` returns `[]`, `toBlackAndWhite()` `null`, `scanPages()` names all pages in `$failedPages`, `makeSearchable()` gives the reason in `$messages`, the OCR readers fail (`PDFDocument::ocrFailed()`, for mixed documents `unreadPages()`). Only the requested pages count, so longer documents can be processed in ranges. `thumbnails()` still shows the first pages. PDF/A conversion and the lossless optimizer run without recognition and have no page limit.
 - **Page boxes** - `PDFHelper::getAllPageBoxes($file, $firstPage, $lastPage)` returns `PageBoxes` (MediaBox, CropBox, rotation) per page from `pdfinfo -box`, for every page of the range or none. `PageBoxes::largest()` is the size to check before rasterising, `PageSize::pixelsAt($dpi)` the pixel count `pdftoppm` produces at that resolution. `getAllPageSizes()` still returns the CropBox, the visible page, for format detection. Applications that check page sizes before rasterising should check `largest()`.
 - **Visible page** - `renderPageToImage()`, `renderPageToBase64()` and `renderPages()` take `cropBox: true` to rasterise the CropBox only (`pdftoppm -cropbox`), as a viewer shows the page. The default stays the MediaBox: it is the coordinate system of `pdftotext -bbox` and therefore of the word boxes. `thumbnails()` and `BarcodeHelper::scanPages()` use the visible page. OCR (Tesseract and OCRmyPDF) keeps reading the MediaBox, like `pdftotext`. The switch is passed as an extra argument, so overridden `pdftoppm-*` entries in your own configuration keep working.
 - **No memory limit per process** - Limiting the address space of the tool (`ulimit -v`, `prlimit --as`) was tried and not adopted: `pdftoppm` (poppler 25.03) answers a failed allocation with "Out of memory" on stderr, a 1 × 1 pixel image and exit code 0, so the failure would pass as an empty page. `RLIMIT_AS` also counts reserved address space and breaks multi-threaded tools (OCRmyPDF, Tesseract, Java). Bound the memory of a worker in the service manager instead (cgroup, systemd `MemoryMax=`).
-- **Known limits** - The limit applies per page: a document with many pages near the limit still costs time and temporary disk space for each of them, and Tesseract recognises several pages in parallel. Large embedded images are decoded by poppler, `pdfimages` and OCRmyPDF regardless of the page size. `/UserUnit` is ignored by `pdftoppm` (checked) but applied by Ghostscript and MuPDF, and `pdfinfo` does not report it; for OCRmyPDF its own check remains the bound there (`--max-image-mpixels`, by default it refuses images above 500 MP).
+- **Known limits** - The pixel limit applies per page: a document with many pages near the limit still costs time and temporary disk space for each of them, and Tesseract recognises several pages in parallel. Large embedded images are decoded by poppler, `pdfimages` and OCRmyPDF regardless of the page size. `/UserUnit` is ignored by `pdftoppm` (checked) but applied by Ghostscript and MuPDF, and `pdfinfo` does not report it; for OCRmyPDF its own check remains the bound there (`--max-image-mpixels`, by default it refuses images above 500 MP).
 
 ### Searchable PDF and OCRmyPDF (since 0.25.0)
 

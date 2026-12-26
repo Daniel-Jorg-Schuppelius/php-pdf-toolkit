@@ -35,6 +35,9 @@ final class PDFHelper {
     /** Katalogschlüssel: mutool trace <pdf> <seite> ({@see hasInvisibleTextOverImage()}). */
     public const TRACE_PAGE_COMMAND = 'mutool-trace-page';
 
+    /** Weniger Zeichen (ohne Leerraum) gelten nicht als Textebene, im Dokument wie auf einer Seite. */
+    public const int MIN_EMBEDDED_CHARS = 20;
+
     /** Höchstens so viele Dateien merkt sich hasEmbeddedText() in einem Prozess. */
     private const EMBEDDED_TEXT_CACHE_FILES = 64;
 
@@ -156,7 +159,7 @@ final class PDFHelper {
      * Nutzt pdftotext für einen schnellen Check der ersten Seite.
      * Ergebnis wird gecacht um redundante Shell-Aufrufe zu vermeiden.
      */
-    public static function hasEmbeddedText(string $filePath, int $minChars = 20): bool {
+    public static function hasEmbeddedText(string $filePath, int $minChars = self::MIN_EMBEDDED_CHARS): bool {
         $identity = self::fileIdentity($filePath);
         if ($identity === null) {
             return self::checkEmbeddedText($filePath, $minChars);
@@ -318,9 +321,19 @@ final class PDFHelper {
     }
 
     /**
+     * Text je Seite aus der Ausgabe von pdftotext. Jede Seite endet mit einem
+     * Seitenvorschub, auch die letzte: der abschließende ist keine weitere Seite.
+     *
+     * @return list<string> in Seitenreihenfolge, ohne die Seitenvorschübe
+     */
+    public static function textPages(string $text): array {
+        return explode("\f", str_ends_with($text, "\f") ? substr($text, 0, -1) : $text);
+    }
+
+    /**
      * Zählt die Nicht-Whitespace-Zeichen eines extrahierten Textes.
      */
-    private static function countEmbeddedChars(string $text): int {
+    public static function countEmbeddedChars(string $text): int {
         return strlen(preg_replace('/\s+/', '', $text) ?? '');
     }
 
@@ -496,21 +509,62 @@ final class PDFHelper {
     }
 
     /**
-     * Gibt die Seitengröße einer bestimmten Seite zurück.
+     * Gibt die Seitengröße einer bestimmten Seite zurück (CropBox, mit der
+     * Anzeigedrehung der Seite).
      *
      * @param string $filePath Pfad zur PDF-Datei
      * @param int $pageNumber Seitennummer (1-basiert, Standard: 1)
-     * @return PageSize|null Die Seitengröße oder null bei Fehler
+     * @return PageSize|null Die Seitengröße oder null bei Fehler, auch wenn es die Seite nicht gibt
      */
     public static function getPageSize(string $filePath, int $pageNumber = 1): ?PageSize {
-        $metadata = self::getMetadata($filePath);
-
-        if (empty($metadata) || !isset($metadata['Page size'])) {
+        if (!self::isValidPdf($filePath)) {
             return null;
         }
 
-        // pdfinfo gibt "Page size" im Format "595.3 x 841.9 pts (A4)" zurück
-        return PageSize::fromPdfInfoString($metadata['Page size'], $pageNumber);
+        // Ohne -f/-l nennt pdfinfo nur die erste Seite
+        $command = Config::getInstance()->buildCommand('pdfinfo', [
+            '[PDF-FILE]' => $filePath,
+        ], ['-f', (string) $pageNumber, '-l', (string) $pageNumber]);
+        if ($command === null) {
+            return null;
+        }
+
+        $output = [];
+        $returnCode = 0;
+        Shell::executeShellCommand($command, $output, $returnCode, timeout: ToolTimeout::PROBE);
+
+        return $returnCode === 0 ? self::parsePageSizes($output)[$pageNumber] ?? null : null;
+    }
+
+    /**
+     * Seitengrößen aus `pdfinfo -f <Seite> -l <Seite>`: "Page    1 size:  595 x 842 pts (A4)"
+     * und "Page    1 rot:   90"; die Drehung kommt erst nach der Größe, deshalb zwei Durchgänge.
+     *
+     * @param array<int, string> $lines
+     * @return array<int, PageSize> nach Seitennummer (1-basiert)
+     */
+    private static function parsePageSizes(array $lines): array {
+        $dimensions = [];
+        $rotations = [];
+        foreach ($lines as $line) {
+            if (preg_match('/^Page\s+(\d+)\s+size:\s*([0-9.]+)\s*x\s*([0-9.]+)\s*pts/i', $line, $matches)) {
+                $dimensions[(int) $matches[1]] = [(float) $matches[2], (float) $matches[3]];
+            } elseif (preg_match('/^Page\s+(\d+)\s+rot:\s*(\d+)/i', $line, $matches)) {
+                $rotations[(int) $matches[1]] = (int) $matches[2];
+            }
+        }
+
+        $sizes = [];
+        foreach ($dimensions as $pageNum => [$widthPt, $heightPt]) {
+            $sizes[$pageNum] = new PageSize(
+                widthPt: $widthPt,
+                heightPt: $heightPt,
+                pageNumber: $pageNum,
+                rotation: $rotations[$pageNum] ?? 0,
+            );
+        }
+
+        return $sizes;
     }
 
     /**
@@ -551,31 +605,11 @@ final class PDFHelper {
             return [];
         }
 
-        // "Page    1 size:  ..." und "Page    1 rot:   90" (pdfinfo -l);
-        // die Drehung kommt erst nach der Größe, deshalb zwei Durchgänge.
-        $dimensions = [];
-        $rotations = [];
-        foreach ($output as $line) {
-            if (preg_match('/^Page\s+(\d+)\s+size:\s*([0-9.]+)\s*x\s*([0-9.]+)\s*pts/i', $line, $matches)) {
-                $dimensions[(int) $matches[1]] = [(float) $matches[2], (float) $matches[3]];
-            } elseif (preg_match('/^Page\s+(\d+)\s+rot:\s*(\d+)/i', $line, $matches)) {
-                $rotations[(int) $matches[1]] = (int) $matches[2];
-            }
-        }
-
-        $sizes = [];
-        foreach ($dimensions as $pageNum => [$widthPt, $heightPt]) {
-            $sizes[$pageNum] = new PageSize(
-                widthPt: $widthPt,
-                heightPt: $heightPt,
-                pageNumber: $pageNum,
-                rotation: $rotations[$pageNum] ?? 0,
-            );
-        }
+        $sizes = self::parsePageSizes($output);
 
         // Fallback auf Standard-Seitengröße wenn keine seitenweisen Daten
         if (empty($sizes)) {
-            $defaultSize = self::getPageSize($filePath, 1);
+            $defaultSize = PageSize::fromPdfInfoString(self::getMetadata($filePath)['Page size'] ?? '');
             if ($defaultSize !== null) {
                 for ($i = 1; $i <= $pageCount; $i++) {
                     $sizes[$i] = new PageSize(

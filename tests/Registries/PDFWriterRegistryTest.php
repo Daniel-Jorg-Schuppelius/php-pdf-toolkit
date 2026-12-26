@@ -226,4 +226,26 @@ final class PDFWriterRegistryTest extends BaseTestCase {
             @unlink($outputPath);
         }
     }
+
+    /** An einer Tabellenzeile außerhalb einer Tabelle scheitert Dompdf, TCPDF übernimmt. */
+    public function test_rueckfall_auf_tcpdf_bettet_keine_lokalen_bilder_ein(): void {
+        $file = 'var/rueckfall-' . bin2hex(random_bytes(6)) . '.png';
+        if (!is_dir('var')) {
+            mkdir('var');
+        }
+        $image = imagecreatetruecolor(60, 40);
+        imagepng($image, $file);
+        $html = '<html><body><div style="display:table-row"><table><tr style="display:inline"><td style="display:table">x</td></tr></table></div><img src="' . realpath($file) . '"></body></html>';
+
+        try {
+            $this->assertNull($this->registry->getByType(PDFWriterType::Dompdf)?->createPdfString(PDFContent::fromHtml($html)), 'Voraussetzung: Dompdf scheitert');
+
+            $pdf = $this->registry->createPdfString(PDFContent::fromHtml($html));
+
+            $this->assertNotNull($pdf);
+            $this->assertStringNotContainsString('/Subtype /Image', $pdf);
+        } finally {
+            unlink($file);
+        }
+    }
 }

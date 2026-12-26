@@ -81,8 +81,9 @@ final class BarcodeHelper {
      * Dokumente aneinander (Nachscan 25.12.2026 N6-14).
      *
      * @param list<int>|null $pages Seiten (1-basiert); null = alle. Gerastert werden nur diese
-     * @param list<int>|null $failedPages Seiten, die sich nicht rastern oder lesen ließen;
-     *                                    null, wenn nicht einmal die Seitenzahl lesbar war
+     * @param list<int>|null $failedPages Seiten, die sich nicht rastern oder lesen ließen - alle
+     *                                    verlangten, wenn es mehr als {@see RasterLimit::maxPages()}
+     *                                    sind; null, wenn nicht einmal die Seitenzahl lesbar war
      * @param-out list<int>|null $failedPages
      * @return array<int, list<array{type: string, data: string}>>
      */
@@ -95,6 +96,11 @@ final class BarcodeHelper {
         }
         $wanted = $pages === null ? range(1, $pageCount) : array_values(array_filter(array_unique($pages), static fn (int $page): bool => $page >= 1 && $page <= $pageCount));
         sort($wanted);
+        if (RasterLimit::pageLimitError($pdfPath, count($wanted)) !== null) {
+            $failedPages = $wanted;
+
+            return [];
+        }
 
         $failedPages = [];
         $found = [];

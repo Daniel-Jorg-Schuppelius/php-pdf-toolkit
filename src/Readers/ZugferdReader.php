@@ -16,7 +16,8 @@ use CommonToolkit\Helper\FileSystem\{File, Folder};
 use CommonToolkit\Helper\Shell;
 use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Config\Config;
-use PDFToolkit\Helper\{PDFAttachmentHelper, TempPath, ToolTimeout};
+use PDFToolkit\Enums\AttachmentFailure;
+use PDFToolkit\Helper\{AttachmentLimit, PDFAttachmentHelper, TempPath, ToolTimeout};
 
 /**
  * Reader für ZUGFeRD/Factur-X PDFs.
@@ -36,6 +37,9 @@ use PDFToolkit\Helper\{PDFAttachmentHelper, TempPath, ToolTimeout};
  * - factur-x.xml (Factur-X Standard)
  * - zugferd-invoice.xml (ZUGFeRD 2.x)
  * - ZUGFeRD-invoice.xml (ZUGFeRD 1.0)
+ *
+ * Inhalte über {@see AttachmentLimit::maxContentBytes()} liest er nicht (seit 0.44.0);
+ * das Ergebnis ist dann null, der Grund steht im Referenzparameter $failure.
  *
  * @see https://www.ferd-net.de/zugferd
  * @see https://fnfe-mpe.org/factur-x/
@@ -102,19 +106,25 @@ final class ZugferdReader {
      * Extrahiert die XML-Rechnung aus einer ZUGFeRD/Factur-X PDF.
      *
      * @param string $pdfPath Pfad zur PDF-Datei
+     * @param AttachmentFailure|null $failure Referenz: wie bei {@see extractInvoice()}
+     * @param-out AttachmentFailure|null $failure
      * @return string|null XML-Inhalt oder null wenn keine Rechnung gefunden
      */
-    public function extractInvoiceXml(string $pdfPath): ?string {
-        return $this->extractInvoice($pdfPath)['xml'] ?? null;
+    public function extractInvoiceXml(string $pdfPath, ?AttachmentFailure &$failure = null): ?string {
+        return $this->extractInvoice($pdfPath, $failure)['xml'] ?? null;
     }
 
     /**
      * Wie {@see extractInvoiceXml()}, dazu der Name der eingebetteten Datei —
      * wer das PDF neu schreibt, behält ihn (factur-x.xml, xrechnung.xml, ...).
      *
+     * @param AttachmentFailure|null $failure Referenz: Grund, wenn ohne Rechnung eine Anlage blieb, die
+     *                                        eine sein könnte, sich aber nicht lesen ließ; sonst null
+     * @param-out AttachmentFailure|null $failure
      * @return array{filename: string, xml: string}|null
      */
-    public function extractInvoice(string $pdfPath): ?array {
+    public function extractInvoice(string $pdfPath, ?AttachmentFailure &$failure = null): ?array {
+        $failure = null;
         if (!File::exists($pdfPath)) {
             $this->logError('PDF file not found', ['path' => $pdfPath]);
             return null;
@@ -124,7 +134,7 @@ final class ZugferdReader {
 
         foreach (self::INVOICE_FILENAMES as $invoiceFilename) {
             foreach (array_keys($attachments, $invoiceFilename, true) as $number) {
-                $xml = $this->extractByNumber($pdfPath, $number);
+                $xml = $this->extractByNumber($pdfPath, $number, $failure);
                 if ($xml !== null) {
                     $this->logDebug('Extracted ZUGFeRD XML', [
                         'pdf' => $pdfPath,
@@ -136,7 +146,7 @@ final class ZugferdReader {
             }
         }
 
-        $invoice = $this->invoiceByContent($pdfPath, $attachments);
+        $invoice = $this->invoiceByContent($pdfPath, $attachments, $failure);
         if ($invoice === null) {
             $this->logDebug('No ZUGFeRD/Factur-X XML found in PDF', ['path' => $pdfPath]);
         }
@@ -148,13 +158,18 @@ final class ZugferdReader {
      * Erste XML-Anlage, deren Inhalt nach einer E-Rechnung aussieht.
      *
      * @param array<int, string> $attachments {@see numberedAttachments()}
+     * @param AttachmentFailure|null $failure Referenz: wie bei {@see extractInvoice()}
+     * @param-out AttachmentFailure|null $failure
      * @return array{filename: string, xml: string}|null
      */
-    private function invoiceByContent(string $pdfPath, array $attachments): ?array {
+    private function invoiceByContent(string $pdfPath, array $attachments, ?AttachmentFailure &$failure = null): ?array {
+        $failure = null;
         foreach ($attachments as $number => $filename) {
             if (str_ends_with(strtolower($filename), '.xml')) {
-                $xml = $this->extractByNumber($pdfPath, $number);
+                $xml = $this->extractByNumber($pdfPath, $number, $unread);
+                $failure = $unread ?? $failure;
                 if ($xml !== null && $this->looksLikeInvoiceXml($xml)) {
+                    $failure = null;
                     $this->logDebug('Extracted XML attachment as invoice', [
                         'pdf' => $pdfPath,
                         'filename' => $filename,
@@ -218,16 +233,19 @@ final class ZugferdReader {
      *
      * @param string $pdfPath Pfad zur PDF-Datei
      * @param string $filename Name der eingebetteten Datei
+     * @param AttachmentFailure|null $failure Referenz: Grund, wenn der Inhalt fehlt, sonst null
+     * @param-out AttachmentFailure|null $failure
      * @return string|null Dateiinhalt oder null bei Fehler
      */
-    public function extractAttachment(string $pdfPath, string $filename): ?string {
+    public function extractAttachment(string $pdfPath, string $filename, ?AttachmentFailure &$failure = null): ?string {
+        $failure = AttachmentFailure::Unreadable;
         if (!$this->isAvailable()) {
             return null;
         }
 
         $number = array_search(trim($filename), $this->numberedAttachments($pdfPath), true);
 
-        return $number === false ? null : $this->extractByNumber($pdfPath, $number);
+        return $number === false ? null : $this->extractByNumber($pdfPath, $number, $failure);
     }
 
     /**
@@ -237,15 +255,18 @@ final class ZugferdReader {
      * stammt aus dem Dokument und darf keinen Pfad bestimmen. `pdfdetach -saveall`
      * schriebe ALLE Anhänge unter ihren Namen - "../x" landet mit poppler vor
      * 24.03 neben dem Arbeitsverzeichnis (Scan 25.12.2026, T2-04).
+     *
+     * @param AttachmentFailure|null $failure Referenz: Grund, wenn der Inhalt fehlt, sonst null
+     * @param-out AttachmentFailure|null $failure
      */
-    private function extractByNumber(string $pdfPath, int $number): ?string {
+    private function extractByNumber(string $pdfPath, int $number, ?AttachmentFailure &$failure = null): ?string {
         // Privates Arbeitsverzeichnis: der Anhang ist Dokumentinhalt
         $tempDir = TempPath::directory('zugferd');
 
         try {
             $outputPath = $tempDir . '/' . self::OUTPUT_NAME;
 
-            return PDFAttachmentHelper::extractOne($pdfPath, $number, $outputPath) ? File::read($outputPath) : null;
+            return PDFAttachmentHelper::extractOne($pdfPath, $number, $outputPath, AttachmentLimit::maxContentBytes(), $failure) ? File::read($outputPath) : null;
         } finally {
             Folder::delete($tempDir, true);
         }
