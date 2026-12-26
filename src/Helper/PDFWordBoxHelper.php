@@ -12,7 +12,7 @@ declare(strict_types=1);
 
 namespace PDFToolkit\Helper;
 
-use CommonToolkit\Helper\FileSystem\File;
+use CommonToolkit\Helper\FileSystem\{File, Folder};
 use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Entities\WordBox;
 use PDFToolkit\Readers\TesseractReader;
@@ -62,9 +62,13 @@ final class PDFWordBoxHelper {
      * Pixelkoordinaten werden an der Bildgröße normiert, die Tesseract in der
      * Seitenzeile (Ebene 1) nennt.
      *
+     * @param list<int>|null $pages nur diese Seiten (1-basiert, seit 0.45.0), null = alle
      * @return list<WordBox>
      */
-    public static function fromOcr(string $pdfPath, string $language = 'deu+eng', ?int $dpi = null, ?int $psm = null): array {
+    public static function fromOcr(string $pdfPath, string $language = 'deu+eng', ?int $dpi = null, ?int $psm = null, ?array $pages = null): array {
+        if ($pages !== null) {
+            return self::fromOcrOfPages($pdfPath, $language, $dpi, $psm, array_values(array_unique($pages)));
+        }
         $settings = TesseractReader::ocrSettings();
         $dpi ??= $settings['dpi'];
         $psm ??= $settings['psm'];
@@ -83,6 +87,34 @@ final class PDFWordBoxHelper {
         }
 
         return $boxes;
+    }
+
+    /**
+     * Die Seiten in eine eigene Datei herauslösen, lesen und mit ihrer
+     * Seitennummer im Ausgangsdokument zurückgeben.
+     *
+     * @param list<int> $pages
+     * @return list<WordBox>
+     */
+    private static function fromOcrOfPages(string $pdfPath, string $language, ?int $dpi, ?int $psm, array $pages): array {
+        if ($pages === []) {
+            return [];
+        }
+        // Privates Arbeitsverzeichnis: die Einzelseiten sind Dokumentinhalt
+        $tempDir = TempPath::directory('wordbox_pages');
+        try {
+            $pageSet = $tempDir . '/pages.pdf';
+            if (!PDFSplitHelper::extractPageSet($pdfPath, $pageSet, $pages)) {
+                return self::logWarningAndReturn([], 'Seiten ' . implode(', ', $pages) . " nicht herauslösbar für OCR-Wortboxen: {$pdfPath}");
+            }
+
+            return array_map(
+                static fn (WordBox $box): WordBox => new WordBox($pages[$box->page - 1], $box->x, $box->y, $box->w, $box->h, $box->text, $box->confidence),
+                self::fromOcr($pageSet, $language, $dpi, $psm),
+            );
+        } finally {
+            Folder::delete($tempDir, true);
+        }
     }
 
     /**

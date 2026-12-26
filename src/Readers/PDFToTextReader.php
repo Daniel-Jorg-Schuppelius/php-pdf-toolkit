@@ -162,8 +162,7 @@ final class PDFToTextReader implements PDFReaderInterface {
         }
 
         // Prüfen ob relevanter Text extrahiert wurde
-        $trimmed = preg_replace('/\s+/', '', $text);
-        if (strlen($trimmed) < 10) {
+        if (PDFHelper::countEmbeddedChars($text) < 10) {
             $this->logDebug("pdftotext ($configKey) extracted too little text from: $pdfPath");
             return null;
         }

@@ -12,7 +12,6 @@ declare(strict_types=1);
 
 namespace PDFToolkit\Helper;
 
-use CommonToolkit\Helper\FileSystem\File;
 use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Config\Config;
 use PDFToolkit\Enums\PdfToolNote;
@@ -70,16 +69,22 @@ final class PDFSanitizeHelper {
             self::logError('Ghostscript ist nicht konfiguriert oder nicht verfügbar (gs-flatten)');
             return false;
         }
-        $output = [];
-        $returnCode = 0;
-        $ok = ConfinedTool::execute('gs-flatten', ['[INPUT]' => $inputPath, '[OUTPUT]' => $outputPath], $output, $returnCode, ToolTimeout::forSize($inputPath), mergeStderr: true);
-        if ($ok === null) {
-            self::logError('Konnte gs-flatten-Befehl nicht erstellen');
-            return false;
-        }
+        $written = StagedOutput::write($outputPath, static function (string $work) use ($inputPath): bool {
+            $output = [];
+            $returnCode = 0;
+            $ok = ConfinedTool::execute('gs-flatten', ['[INPUT]' => $inputPath, '[OUTPUT]' => $work], $output, $returnCode, ToolTimeout::forSize($inputPath), mergeStderr: true);
+            if ($ok === null) {
+                self::logError('Konnte gs-flatten-Befehl nicht erstellen');
+                return false;
+            }
+            if (!$ok || $returnCode !== 0) {
+                self::logError('Ghostscript (Einbrennen) fehlgeschlagen', ['returnCode' => $returnCode, 'output' => implode("\n", $output)]);
+                return false;
+            }
 
-        if (!$ok || $returnCode !== 0 || !File::exists($outputPath)) {
-            self::logError('Ghostscript (Einbrennen) fehlgeschlagen', ['returnCode' => $returnCode, 'output' => implode("\n", $output)]);
+            return true;
+        });
+        if (!$written) {
             return false;
         }
 
@@ -124,8 +129,8 @@ final class PDFSanitizeHelper {
             '[INPUT]' => $inputPath,
             '[OUTPUT]' => $outputPath,
             '[WHAT]' => implode(',', array_keys($what)),
-        ], notes: $notes);
-        if ($pages === null || !File::exists($outputPath)) {
+        ], notes: $notes, written: $written);
+        if ($pages === null || !$written) {
             return null;
         }
 

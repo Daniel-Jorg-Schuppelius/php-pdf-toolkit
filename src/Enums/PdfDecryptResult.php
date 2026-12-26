@@ -22,6 +22,6 @@ enum PdfDecryptResult: string {
     /** Das Passwort passt nicht; nichts geschrieben */
     case WrongPassword = 'wrong_password';
 
-    /** Anderer Fehler (Datei, Werkzeug) */
+    /** Anderer Fehler (Datei, Werkzeug, Passwort mit NUL oder Zeilenumbruch) */
     case Failed = 'failed';
 }

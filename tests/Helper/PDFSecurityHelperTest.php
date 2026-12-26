@@ -16,6 +16,7 @@ use ERRORToolkit\LoggerRegistry;
 use PDFToolkit\Enums\PdfDecryptResult;
 use PDFToolkit\Helper\PDFSecurityHelper;
 use Psr\Log\AbstractLogger;
+use Symfony\Component\Process\Process;
 use Tests\Contracts\BaseTestCase;
 
 /**
@@ -165,6 +166,71 @@ final class PDFSecurityHelperTest extends BaseTestCase {
         $this->assertTrue(PDFSecurityHelper::isValidPassword('Umlaute äöü und Satzzeichen!?='));
         $this->assertTrue(PDFSecurityHelper::isValidPassword(str_repeat('a', 127)));
         $this->assertFalse(PDFSecurityHelper::isValidPassword(''));
+    }
+
+    /**
+     * Die Regeln für neue Passwörter kommen aus den Speicheroptionen von MuPDF; eine fremde
+     * PDF darf ein Passwort mit Komma, Steuerzeichen oder über 127 Bytes tragen.
+     */
+    public function test_decrypt_accepts_passwords_that_encrypt_refuses(): void {
+        if (trim((string) shell_exec('command -v qpdf')) === '') {
+            $this->markTestSkipped('qpdf nicht verfügbar');
+        }
+        $cases = [
+            'komma' => ['ge,heim', ['256']],
+            'steuerzeichen' => ["ge\theim", ['128', '--use-aes=y']],
+            'lang' => [str_repeat('b', 200), ['128', '--use-aes=y']],
+        ];
+        foreach ($cases as $name => [$password, $strength]) {
+            $locked = "{$this->workDir}/{$name}.pdf";
+            (new Process(['qpdf', '--allow-weak-crypto', '--encrypt', $password, 'besitzer', ...$strength, '--', $this->source, $locked]))->mustRun();
+            $open = "{$this->workDir}/{$name}-offen.pdf";
+
+            $this->assertFalse(PDFSecurityHelper::isValidPassword($password), $name);
+            $this->assertSame(PdfDecryptResult::Ok, PDFSecurityHelper::decrypt($locked, $open, $password), $name);
+            $this->assertStringStartsWith('P1-', PdfProbe::pageText($open, 1), $name);
+            $this->assertSame(PdfDecryptResult::WrongPassword, PDFSecurityHelper::decrypt($locked, $open, 'x' . $password), $name);
+        }
+    }
+
+    /** Was die Passwortdatei nicht trägt, wurde nie geprüft - das ist kein falsches Passwort. */
+    public function test_decrypt_reports_untransportable_password_as_failure(): void {
+        $locked = $this->workDir . '/locked.pdf';
+        PDFSecurityHelper::encrypt($this->source, $locked, self::USER_PASSWORD);
+
+        foreach (["mit\0Null", "mit\nUmbruch", "mit\r"] as $password) {
+            $this->assertSame(PdfDecryptResult::Failed, PDFSecurityHelper::decrypt($locked, $this->workDir . '/open.pdf', $password));
+        }
+        $this->assertFileDoesNotExist($this->workDir . '/open.pdf');
+    }
+
+    /**
+     * mutool kann die Reste nicht öffnen; Verweis und Wörterbuch der Verschlüsselung
+     * stehen trotzdem im Klartext darin.
+     */
+    public function test_unreadable_encrypted_file_counts_as_encrypted(): void {
+        $variants = [
+            'Wörterbuch ohne Verweis' => "%PDF-1.7\nMüll\n<< /Filter /Standard /V 5 /R 6 /Length 256 >>\n",
+            'Verweis ohne Wörterbuch' => "%PDF-1.7\nMüll\ntrailer\n<< /Encrypt 9 0 R >>\n",
+            'Verweis mit #xx geschrieben' => "%PDF-1.7\nMüll\ntrailer\n<< /Encr#79pt 9 0 R >>\n",
+        ];
+        foreach ($variants as $name => $content) {
+            $path = $this->workDir . '/kaputt.pdf';
+            file_put_contents($path, $content);
+
+            $this->assertNull(PDFSecurityHelper::probe($path), $name);
+            $this->assertTrue(PDFSecurityHelper::isEncrypted($path), $name);
+            $this->assertTrue(PDFSecurityHelper::needsUserPassword($path), $name);
+        }
+    }
+
+    public function test_unreadable_plain_file_is_not_called_encrypted(): void {
+        $path = $this->workDir . '/kaputt.pdf';
+        file_put_contents($path, "%PDF-1.7\nMüll\ntrailer\n<< /EncryptMetadata false /Root 1 0 R >>\n");
+
+        $this->assertNull(PDFSecurityHelper::probe($path));
+        $this->assertFalse(PDFSecurityHelper::isEncrypted($path));
+        $this->assertFalse(PDFSecurityHelper::isEncrypted('/nonexistent.pdf'));
     }
 
     public function test_permission_values(): void {

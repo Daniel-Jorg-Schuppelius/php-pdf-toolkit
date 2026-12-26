@@ -12,9 +12,11 @@ declare(strict_types=1);
 
 namespace Tests\Helper;
 
+use CommonToolkit\Helper\FileSystem\File;
 use PDFToolkit\Helper\PDFXrefHelper;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
+use Symfony\Component\Process\Process;
 use Tests\Contracts\{BaseTestCase, PcreLimitProbe};
 
 /**
@@ -87,6 +89,71 @@ final class PDFXrefHelperTest extends BaseTestCase {
 
         $this->expectException(RuntimeException::class);
         PDFXrefHelper::rebuild($pdf);
+    }
+
+    /**
+     * Zahlen aus der Datei, die ohne Prüfung zurückspringen, überlaufen oder
+     * eine Tabelle von mehreren Gigabyte verlangen.
+     *
+     * @return array<string, array{string, string}>
+     */
+    public static function hostileNumbers(): array {
+        return [
+            'negative /Length' => ['<< /Length -17 >> endstream stream', ''],
+            '/Length mit Bruch' => ["<< /Length 3.5 >> stream\nabc\nendstream", ''],
+            '/Length über das Dateiende' => ["<< /Length 99999999999999999999 >> stream\nabc\nendstream", ''],
+            'große /Size' => ['null', '400000000'],
+            '/Size über dem Zahlenbereich' => ['null', '99999999999999999999'],
+        ];
+    }
+
+    #[DataProvider('hostileNumbers')]
+    public function test_hostile_numbers_are_rejected_within_time_and_memory(string $body, string $size): void {
+        $pdf = $this->pdf(array_replace($this->objects(), [6 => $body]));
+        if ($size !== '') {
+            $pdf = (string) preg_replace('#trailer\n<< /Size \d+#', "trailer\n<< /Size {$size}", $pdf);
+        }
+
+        $probe = $this->measured($pdf);
+
+        $this->assertSame(RuntimeException::class, $probe['class'], (string) $probe['message']);
+        $this->assertLessThan(2.0, $probe['seconds']);
+        $this->assertLessThan(16 * 1024 * 1024, $probe['peak']);
+    }
+
+    /**
+     * Auch ein Objekt mit passend hoher Nummer rechtfertigt keine Tabelle, die
+     * größer ist als die Datei.
+     */
+    public function test_high_object_number_does_not_justify_a_huge_table(): void {
+        $pdf = str_replace(["6 0 obj\n", '/Size 7 '], ["399999999 0 obj\n", '/Size 400000000 '], $this->pdf($this->objects() + [6 => 'null']));
+
+        $probe = $this->measured($pdf);
+
+        $this->assertSame(RuntimeException::class, $probe['class'], (string) $probe['message']);
+        $this->assertLessThan(16 * 1024 * 1024, $probe['peak']);
+    }
+
+    /** @return array{class: ?string, message: ?string, seconds: float, peak: int} */
+    private function measured(string $pdf): array {
+        $file = File::createTemp($pdf, 'xref_probe_', 'pdf');
+        try {
+            $process = new Process([PHP_BINARY, '-d', 'memory_limit=64M', dirname(__DIR__) . '/scripts/xref_probe.php', $file], null, null, null, 30.0);
+            $process->run();
+        } finally {
+            File::delete($file);
+        }
+
+        $lines = explode("\n", trim($process->getOutput()));
+        $decoded = json_decode((string) end($lines), true);
+        $this->assertIsArray($decoded, "Probe ohne JSON-Ergebnis (Exit {$process->getExitCode()}): " . $process->getOutput() . $process->getErrorOutput());
+
+        return [
+            'class' => $decoded['class'] ?? null,
+            'message' => $decoded['message'] ?? null,
+            'seconds' => (float) $decoded['seconds'],
+            'peak' => (int) $decoded['peak'],
+        ];
     }
 
     /**

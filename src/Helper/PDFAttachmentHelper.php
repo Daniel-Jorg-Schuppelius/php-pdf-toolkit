@@ -225,11 +225,11 @@ final class PDFAttachmentHelper {
                 '[INPUT]' => $inputPath,
                 '[OUTPUT]' => $outputPath,
                 '[DATA-FILE]' => $dataFile,
-            ], ToolTimeout::forSize($inputPath, ...array_map(static fn (array $f): string => (string) $f['path'], $files)));
+            ], ToolTimeout::forSize($inputPath, ...array_map(static fn (array $f): string => (string) $f['path'], $files)), written: $written);
         } finally {
             Folder::delete($dir, true);
         }
-        if ($count === null || !File::exists($outputPath)) {
+        if ($count === null || !$written) {
             return null;
         }
 

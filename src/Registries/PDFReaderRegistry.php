@@ -441,7 +441,7 @@ final class PDFReaderRegistry {
         }
 
         if ($bestResult !== null) {
-            $this->logInfo("Best OCR result: {$bestResult->reader->value} with score " . round($bestScore, 2));
+            $this->logInfo("Best OCR result: {$bestResult->reader?->value} with score " . round($bestScore, 2));
         }
 
         return $bestResult;
@@ -698,7 +698,7 @@ final class PDFReaderRegistry {
             implode(', ', $lowQualityPages)
         ));
 
-        $ocrUsed = false;
+        $ocrPages = [];
         $unread = [];
         $withoutText = $this->pagesWithoutText($textResult);
         foreach ($this->ocrPages($pdfPath, $lowQualityPages, $options) as $pageNum => $ocrText) {
@@ -714,7 +714,7 @@ final class PDFReaderRegistry {
             if ($ocrScore > $originalScore) {
                 $this->logDebug(sprintf("Page %d: OCR better (%.2f > %.2f), replacing", $pageNum, $ocrScore, $originalScore));
                 $textPages[$pageNum - 1] = $ocrText;
-                $ocrUsed = true;
+                $ocrPages[] = $pageNum;
             } else {
                 $this->logDebug(sprintf("Page %d: Original text still better (%.2f >= %.2f)", $pageNum, $originalScore, $ocrScore));
             }
@@ -722,10 +722,11 @@ final class PDFReaderRegistry {
 
         return new PDFDocument(
             text: implode("\f", $textPages) . "\f",
-            reader: $ocrUsed ? null : $textResult->reader,
-            isScanned: $ocrUsed,
+            reader: $ocrPages !== [] ? null : $textResult->reader,
+            isScanned: $ocrPages !== [],
             sourcePath: $pdfPath,
-            metadata: ['selectiveOcr' => $ocrUsed, 'lowQualityPages' => $lowQualityPages] + array_filter([PDFDocument::META_UNREAD_PAGES => $unread])
+            metadata: ['selectiveOcr' => $ocrPages !== [], 'lowQualityPages' => $lowQualityPages]
+                + array_filter([PDFDocument::META_OCR_PAGES => $ocrPages, PDFDocument::META_UNREAD_PAGES => $unread])
         );
     }
 
@@ -927,6 +928,28 @@ final class PDFReaderRegistry {
             sourcePath: $pdfPath,
             alternatives: $alternatives
         );
+    }
+
+    /**
+     * Gibt Informationen über alle Reader zurück, auch über die, deren Werkzeug fehlt.
+     *
+     * @return list<array{type: PDFReaderType, name: string, priority: int, available: bool, supportsTextPdfs: bool, supportsScannedPdfs: bool}>
+     */
+    public function getReaderInfo(): array {
+        $info = [];
+
+        foreach ($this->readerClasses as $className) {
+            $info[] = [
+                'type' => $className::getType(),
+                'name' => $className::getType()->value,
+                'priority' => $className::getPriority(),
+                'available' => $this->getReaderInstance($className) !== null,
+                'supportsTextPdfs' => $className::supportsTextPdfs(),
+                'supportsScannedPdfs' => $className::supportsScannedPdfs(),
+            ];
+        }
+
+        return $info;
     }
 
     /**

@@ -16,6 +16,11 @@ jobs:
     # Haengender Lauf blockiert sonst bis zur GitHub-Grenze von 6 Stunden
     timeout-minutes: 30
 
+    strategy:
+      fail-fast: false
+      matrix:
+        php-version: ['8.3', '8.4', '8.5', '8.6']
+
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -23,7 +28,7 @@ jobs:
     - name: Set up PHP
       uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
       with:
-        php-version: '8.3'
+        php-version: ${{ matrix.php-version }}
     - name: Run install-dependencies.sh
       run: bash installscript/install-dependencies.sh
     - name: Validate composer.json and composer.lock
@@ -40,9 +45,9 @@ jobs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: vendor
-        key: ${{ runner.os }}-php-8.3-${{ hashFiles('composer.json') }}
+        key: ${{ runner.os }}-php-${{ matrix.php-version }}-${{ hashFiles('composer.json') }}
         restore-keys: |
-          ${{ runner.os }}-php-8.3-
+          ${{ runner.os }}-php-${{ matrix.php-version }}-
 
     - name: Install dependencies
       run: composer install --prefer-dist --no-progress --no-interaction
@@ -137,16 +142,20 @@ jobs:
     # Debian-Pool und 1.19 (Ubuntu 22.04 = Server) aus dem Ubuntu-Pool
     # davorstellen und die betroffenen Tests wiederholen.
     # scripts/ci/mupdf-alt.sh prueft feste SHA-256-Summen.
+    # Die Skripte haengen nicht an der PHP-Version, ein Lauf der Matrix genuegt.
     - name: Cache aeltere MuPDF-Versionen
+      if: matrix.php-version == '8.3'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .mupdf-alt/deb
         key: mupdf-alt-${{ hashFiles('scripts/ci/mupdf-alt.sh') }}
 
     - name: Aeltere MuPDF-Versionen bereitstellen
+      if: matrix.php-version == '8.3'
       run: bash scripts/ci/mupdf-alt.sh "$PWD/.mupdf-alt"
 
     - name: Tests gegen MuPDF 1.17, 1.19 und 1.21
+      if: matrix.php-version == '8.3'
       run: |
         for version in 1.17.0 1.19.0 1.21.1; do
           echo "== MuPDF $version"
@@ -169,6 +178,7 @@ jobs:
             tests/Helper/PDFAttachmentHelperTest.php \
             tests/Helper/PDFSanitizeHelperTest.php \
             tests/Helper/PDFSanitizeDocumentTest.php \
+            tests/Helper/OutputReplacementTest.php \
             tests/Helper/PDFRedactHelperTest.php \
             tests/Helper/PDFRedactSpellingTest.php \
             tests/Helper/PDFRedactLineBreakTest.php \

@@ -28,11 +28,14 @@ use RuntimeException;
  * überspringt Ströme anhand ihrer direkten /Length. Der Rumpf bleibt Byte für
  * Byte gleich, damit auch startxref. Was diesem Format nicht folgt
  * (Querverweisstrom, mehrere Revisionen, indirekte oder falsche /Length,
- * Signatur), wird mit RuntimeException abgelehnt statt geraten.
+ * /Size größer als die Datei hergibt, Signatur), wird mit RuntimeException abgelehnt statt geraten.
  */
 final class PDFXrefHelper {
     private const WHITESPACE = " \t\r\n\f\0";
     private const DELIMITERS = " \t\r\n\f\0()<>[]{}/%";
+
+    /** Länge einer Tabellenzeile (ISO 32000-1, 7.5.4). */
+    private const int ENTRY_BYTES = 20;
 
     /**
      * @throws RuntimeException wenn die Datei nicht dem erwarteten Format folgt
@@ -63,19 +66,24 @@ final class PDFXrefHelper {
             throw new RuntimeException('Trailer ohne /Size');
         }
         $size = (int) $size[1];
+        // Die vollständige Tabelle ist Teil der Datei, belegt also höchstens deren Länge.
+        if ($size > intdiv(strlen($pdf), self::ENTRY_BYTES)) {
+            throw new RuntimeException("/Size {$size} verlangt eine Tabelle, die größer ist als die Datei");
+        }
 
         $objects = self::scanObjects($pdf, $xrefPos);
+        foreach (array_keys($objects) as $number) {
+            if ($number >= $size) {
+                throw new RuntimeException("Objekt {$number} liegt außerhalb von /Size {$size}");
+            }
+        }
+
         $table = "xref\n0 {$size}\n0000000000 65535 f \n";
         $freeGeneration = $size + 1;
         for ($number = 1; $number < $size; $number++) {
             $table .= isset($objects[$number])
                 ? sprintf("%010d %05d n \n", $objects[$number][0], $objects[$number][1])
                 : sprintf("0000000000 %05d f \n", $freeGeneration++);
-        }
-        foreach (array_keys($objects) as $number) {
-            if ($number >= $size) {
-                throw new RuntimeException("Objekt {$number} liegt außerhalb von /Size {$size}");
-            }
         }
 
         return substr($pdf, 0, $xrefPos) . $table . substr($pdf, $trailerPos);
@@ -173,6 +181,10 @@ final class PDFXrefHelper {
                     if (preg_match('/\G[0-9]+\s+[0-9]+\s+R(?=[' . preg_quote(self::DELIMITERS, '/') . '])/', $pdf, $unused, 0, $pos) === 1) {
                         throw new RuntimeException("Objekt {$number}: indirekte /Length");
                     }
+                    // Eine negative Länge spränge vor "stream" zurück und liefe endlos.
+                    if (preg_match('/^\+?\d+$/', $numeric[0]) !== 1) {
+                        throw new RuntimeException("Objekt {$number}: ungültige /Length {$numeric[0]}");
+                    }
                     $length = (int) $numeric[0];
                     $lengthKey = false;
                 }
@@ -215,8 +227,11 @@ final class PDFXrefHelper {
             throw new RuntimeException("Objekt {$number}: kein Zeilenende nach stream");
         }
 
+        if ($length > $end - $pos) {
+            throw new RuntimeException("Objekt {$number}: /Length {$length} reicht über den Rumpf hinaus");
+        }
         $pos += $length;
-        if ($pos > $end || preg_match('/\G(?:\r\n|\r|\n)?endstream/', $pdf, $m, 0, $pos) !== 1) {
+        if (preg_match('/\G(?:\r\n|\r|\n)?endstream/', $pdf, $m, 0, $pos) !== 1) {
             throw new RuntimeException("Objekt {$number}: Strom endet nicht nach /Length {$length}");
         }
 

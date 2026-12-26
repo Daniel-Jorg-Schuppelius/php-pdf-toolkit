@@ -53,6 +53,8 @@ final readonly class PDFDocument {
 
     /**
      * Prüft ob die Extraktion erfolgreich war.
+     *
+     * @phpstan-assert-if-true !null $this->text
      */
     public function hasText(): bool {
         return $this->text !== null && trim($this->text) !== '';
@@ -77,6 +79,19 @@ final readonly class PDFDocument {
      */
     public function unreadPages(): array {
         $pages = $this->getMeta(self::META_UNREAD_PAGES);
+
+        return is_array($pages) ? array_values(array_filter($pages, is_int(...))) : [];
+    }
+
+    /**
+     * Seiten, deren Text aus der Texterkennung stammt, während die übrigen eine
+     * Textebene tragen (seit 0.45.0). Leer auch, wenn die Texterkennung das ganze
+     * Dokument las: Dann ist nur isScanned gesetzt.
+     *
+     * @return list<int> Seitennummern (1-basiert)
+     */
+    public function ocrPages(): array {
+        $pages = $this->getMeta(self::META_OCR_PAGES);
 
         return is_array($pages) ? array_values(array_filter($pages, is_int(...))) : [];
     }

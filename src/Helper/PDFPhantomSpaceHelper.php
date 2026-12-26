@@ -12,7 +12,6 @@ declare(strict_types=1);
 
 namespace PDFToolkit\Helper;
 
-use CommonToolkit\Helper\FileSystem\File;
 use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Config\Config;
 
@@ -59,8 +58,8 @@ final class PDFPhantomSpaceHelper {
         $pages = PDFPageHelper::runScript('mutool-pdf-phantom-spaces', 'pdf-phantom-spaces.js', [
             '[INPUT]' => $inputPath,
             '[OUTPUT]' => $outputPath,
-        ]);
-        if ($pages === null || !File::exists($outputPath)) {
+        ], written: $written);
+        if ($pages === null || !$written) {
             return false;
         }
 

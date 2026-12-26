@@ -18,9 +18,16 @@
     },
     "require": {
         "php": ">=8.3 <8.7",
+        "ext-dom": "*",
         "ext-gd": "*",
+        "ext-intl": "*",
+        "ext-mbstring": "*",
+        "ext-simplexml": "*",
+        "ext-xmlreader": "*",
         "dompdf/dompdf": "^3.1",
         "dschuppelius/php-common-toolkit": "^2.29",
+        "dschuppelius/php-config-toolkit": "^0.5.17",
+        "dschuppelius/php-error-toolkit": "^2.8.1",
         "setasign/fpdi": "^2.3",
         "setasign/fpdf": "^1.8",
         "tecnickcom/tcpdf": "^6.6 || ^7.0"
@@ -40,9 +47,12 @@
         }
     },
     "require-dev": {
+        "ext-zlib": "*",
         "laravel/pint": "^1.27",
         "phpstan/phpstan": "^2.1",
-        "phpunit/phpunit": "^11.0"
+        "phpunit/phpunit": "^11.0",
+        "psr/log": "^3.0",
+        "symfony/process": "^6.4 || ^7.0 || ^8.0"
     },
     "prefer-stable": true,
     "config": {

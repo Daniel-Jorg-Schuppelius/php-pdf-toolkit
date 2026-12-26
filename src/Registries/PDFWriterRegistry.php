@@ -18,13 +18,14 @@ use InvalidArgumentException;
 use PDFToolkit\Contracts\PDFWriterInterface;
 use PDFToolkit\Entities\PDFContent;
 use PDFToolkit\Enums\PDFWriterType;
-use PDFToolkit\Writers\{DompdfWriter, TcpdfWriter, WkhtmltopdfWriter};
+use PDFToolkit\Writers\{DompdfWriter, TcpdfWriter, WkhtmltopdfWriter, ZugferdWriter};
 
 /**
  * Registry für PDF-Writer.
  *
  * Verwaltet alle verfügbaren Writer und wählt automatisch
- * den besten verfügbaren Writer für die Erstellung aus.
+ * den besten verfügbaren Writer für die Erstellung aus. Inhalte mit dem
+ * Metadatum 'invoice_xml' (E-Rechnung) gehen nur an den ZugferdWriter.
  *
  * Diese Klasse verwendet das Singleton-Pattern, da die Writer-Liste
  * beim ersten Laden initialisiert wird und danach wiederverwendet werden kann.
@@ -47,6 +48,7 @@ final class PDFWriterRegistry {
     /** @var list<class-string<PDFWriterInterface>> */
     private static array $writerClasses = [
         DompdfWriter::class,
+        ZugferdWriter::class,
         TcpdfWriter::class,
         WkhtmltopdfWriter::class,
     ];
@@ -156,6 +158,11 @@ final class PDFWriterRegistry {
      * Erstellt eine PDF-Datei aus dem gegebenen Content.
      * Probiert Writer nach Priorität durch, bis einer erfolgreich ist.
      *
+     * Ein bevorzugter Writer, der den Inhalt nicht schreiben kann (etwa weil sein Programm
+     * fehlt), wird mit einer Warnung im Protokoll ersetzt. Ausgenommen ist die E-Rechnung:
+     * {@see PDFWriterType::Zugferd} ohne Metadatum 'invoice_xml' scheitert, und mit
+     * 'invoice_xml' gilt nur ein Ergebnis mit eingebetteter Rechnung.
+     *
      * @param PDFContent $content Der zu konvertierende Inhalt
      * @param string $outputPath Absoluter Pfad für die Ausgabedatei
      * @param array<string, mixed> $options Optionale Konfiguration
@@ -163,28 +170,7 @@ final class PDFWriterRegistry {
      * @return bool true wenn erfolgreich
      */
     public function createPdf(PDFContent $content, string $outputPath, array $options = [], ?PDFWriterType $preferredWriter = null): bool {
-        // Bevorzugter Writer
-        if ($preferredWriter !== null) {
-            $writer = $this->getByType($preferredWriter);
-            if ($writer !== null && $writer->isAvailable() && $writer->canHandle($content)) {
-                $this->logDebug('Using preferred writer', ['writer' => $preferredWriter->value]);
-                return $writer->createPdf($content, $outputPath, $options);
-            }
-            $this->logDebug('Preferred writer not available, trying others', ['preferred' => $preferredWriter->value]);
-        }
-
-        // Writer nach Priorität durchprobieren
-        foreach ($this->writers as $writer) {
-            if (!$writer->isAvailable()) {
-                $this->logDebug('Writer not available', ['writer' => $writer::getType()->value]);
-                continue;
-            }
-
-            if (!$writer->canHandle($content)) {
-                $this->logDebug('Writer cannot handle content', ['writer' => $writer::getType()->value]);
-                continue;
-            }
-
+        foreach ($this->writersFor($content, $preferredWriter) as $writer) {
             $this->logDebug('Trying writer', ['writer' => $writer::getType()->value]);
 
             if ($writer->createPdf($content, $outputPath, $options)) {
@@ -206,7 +192,8 @@ final class PDFWriterRegistry {
     }
 
     /**
-     * Erstellt eine PDF und gibt den Inhalt als String zurück.
+     * Erstellt eine PDF und gibt den Inhalt als String zurück. Die Auswahl des Writers
+     * folgt {@see createPdf()}.
      *
      * @param PDFContent $content Der zu konvertierende Inhalt
      * @param array<string, mixed> $options Optionale Konfiguration
@@ -218,20 +205,7 @@ final class PDFWriterRegistry {
         array $options = [],
         ?PDFWriterType $preferredWriter = null
     ): ?string {
-        // Bevorzugter Writer
-        if ($preferredWriter !== null) {
-            $writer = $this->getByType($preferredWriter);
-            if ($writer !== null && $writer->isAvailable() && $writer->canHandle($content)) {
-                return $writer->createPdfString($content, $options);
-            }
-        }
-
-        // Writer nach Priorität durchprobieren
-        foreach ($this->writers as $writer) {
-            if (!$writer->isAvailable() || !$writer->canHandle($content)) {
-                continue;
-            }
-
+        foreach ($this->writersFor($content, $preferredWriter) as $writer) {
             $result = $writer->createPdfString($content, $options);
             if ($result !== null) {
                 return $result;
@@ -239,6 +213,39 @@ final class PDFWriterRegistry {
         }
 
         return null;
+    }
+
+    /**
+     * Writer, die den Inhalt schreiben können, in der Reihenfolge der Versuche. Ein
+     * nutzbarer Wunsch-Writer bleibt allein, sein Fehlschlag ist das Ergebnis.
+     *
+     * @return list<PDFWriterInterface>
+     */
+    private function writersFor(PDFContent $content, ?PDFWriterType $preferred): array {
+        $isInvoice = $content->getMeta('invoice_xml') !== null;
+        if ($preferred === PDFWriterType::Zugferd && !$isInvoice) {
+            $this->logError("ZUGFeRD-PDF ohne Rechnungs-XML verlangt (Metadatum 'invoice_xml' fehlt)");
+            return [];
+        }
+
+        $usable = [];
+        foreach ($this->writers as $writer) {
+            // Ohne eingebettete XML wäre das Ergebnis nur ein Bild der Rechnung
+            if (($isInvoice && $writer::getType() !== PDFWriterType::Zugferd) || !$writer->isAvailable() || !$writer->canHandle($content)) {
+                continue;
+            }
+            if ($writer::getType() === $preferred) {
+                return [$writer];
+            }
+            $usable[] = $writer;
+        }
+        if ($preferred !== null) {
+            $this->logWarning('Bevorzugter Writer ' . $preferred->value . ' kann den Inhalt nicht schreiben, ein anderer übernimmt', [
+                'candidates' => array_map(static fn (PDFWriterInterface $writer): string => $writer::getType()->value, $usable),
+            ]);
+        }
+
+        return $usable;
     }
 
     /**

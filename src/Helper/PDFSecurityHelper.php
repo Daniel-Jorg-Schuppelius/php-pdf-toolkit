@@ -39,7 +39,18 @@ final class PDFSecurityHelper {
     /** AES-256 nimmt höchstens 127 Bytes (PDF 32000-2, 7.6.4.3.3) */
     public const MAX_PASSWORD_BYTES = 127;
 
-    /** Blockgröße der Rohsuche nach /ByteRange; große Dateien werden nicht am Stück geladen. */
+    /** Erstes Merkmal einer Signatur, siehe {@see isSigned()} */
+    private const string SIGNATURE_PATTERN = '#/ByteRange\s*\[#';
+
+    /**
+     * /Encrypt im Trailer bzw. Kopf des Querverweisstroms oder das Wörterbuch selbst
+     * (/Filter /Standard): Beides steht immer im Klartext, weil der Leser es vor dem
+     * Entschlüsseln braucht (ISO 32000-1, 7.5.8.2 und 7.6.1). #xx ist die zweite erlaubte
+     * Schreibweise eines Zeichens im Namen.
+     */
+    private const string ENCRYPTION_PATTERN = '~/(?:E|#45)(?:n|#6[eE])(?:c|#63)(?:r|#72)(?:y|#79)(?:p|#70)(?:t|#74)[\s\x00<%]|/Filter\s*/Standard\b~';
+
+    /** Blockgröße der Rohsuche; große Dateien werden nicht am Stück geladen. */
     private const SCAN_CHUNK = 1048576;
 
     /** Überlappung zwischen zwei Blöcken, damit ein Treffer an der Blockgrenze nicht verloren geht. */
@@ -72,16 +83,23 @@ final class PDFSecurityHelper {
 
     /**
      * Trägt die Datei eine Verschlüsselung (Benutzer- oder nur Besitzerpasswort)?
+     *
+     * Scheitert die Prüfung mit mutool (fehlt, Zeitgrenze, beschädigte Datei), entscheidet
+     * die Rohsuche nach dem Verschlüsselungswörterbuch. Wer "nicht verschlüsselt" von
+     * "nicht prüfbar" trennen muss, nimmt {@see probe()} (null = nicht prüfbar).
      */
     public static function isEncrypted(string $path): bool {
-        return (bool) (self::probe($path)['encrypted'] ?? false);
+        return self::probe($path)['encrypted'] ?? self::containsRaw($path, self::ENCRYPTION_PATTERN);
     }
 
     /**
      * Lässt sich die Datei ohne Passwort nicht öffnen?
+     *
+     * Scheitert die Prüfung mit mutool, gilt jede verschlüsselte Datei als gesperrt: Ob ein
+     * leeres Passwort genügt, sagt die Rohsuche nicht.
      */
     public static function needsUserPassword(string $path): bool {
-        return (bool) (self::probe($path)['needsPassword'] ?? false);
+        return self::probe($path)['needsPassword'] ?? self::containsRaw($path, self::ENCRYPTION_PATTERN);
     }
 
     /**
@@ -102,7 +120,7 @@ final class PDFSecurityHelper {
             self::logError('PDF-Datei nicht gefunden', ['path' => $path]);
             return false;
         }
-        if (self::containsByteRange($path)) {
+        if (self::containsRaw($path, self::SIGNATURE_PATTERN)) {
             return true;
         }
         if (!Config::getInstance()->isExecutableAvailable('mutool-pdf-protect')) {
@@ -114,7 +132,14 @@ final class PDFSecurityHelper {
         return $output !== null && trim((string) end($output)) === 'signed=yes';
     }
 
-    private static function containsByteRange(string $path): bool {
+    /**
+     * Sucht ein Muster in den Rohdaten; ein Treffer darf höchstens SCAN_OVERLAP Bytes lang sein.
+     */
+    private static function containsRaw(string $path, string $pattern): bool {
+        if (!File::exists($path)) {
+            return false;
+        }
+
         $handle = @fopen($path, 'rb');
         if ($handle === false) {
             self::logError('PDF-Datei nicht lesbar', ['path' => $path]);
@@ -129,7 +154,7 @@ final class PDFSecurityHelper {
                     break;
                 }
                 $window = $tail . $chunk;
-                if (preg_match('#/ByteRange\s*\[#', $window) === 1) {
+                if (preg_match($pattern, $window) === 1) {
                     return true;
                 }
                 $tail = substr($window, -self::SCAN_OVERLAP);
@@ -142,9 +167,10 @@ final class PDFSecurityHelper {
     }
 
     /**
-     * Ob ein Passwort als Benutzer- oder Besitzerpasswort taugt: nicht leer,
+     * Ob ein Passwort als neues Benutzer- oder Besitzerpasswort taugt: nicht leer,
      * höchstens 127 Bytes, ohne Steuerzeichen und ohne Komma (MuPDF trennt
-     * seine Speicheroptionen am Komma).
+     * seine Speicheroptionen am Komma). Eine fremde PDF kann andere Passwörter
+     * tragen; {@see decrypt()} nimmt sie an.
      */
     public static function isValidPassword(string $password): bool {
         return $password !== ''
@@ -187,18 +213,17 @@ final class PDFSecurityHelper {
         }
 
         try {
-            $output = self::runScript('encrypt', [
+            $written = StagedOutput::write($outputPath, static fn (string $work): bool => self::runScript('encrypt', [
                 '[INPUT]' => $inputPath,
-                '[OUTPUT]' => $outputPath,
+                '[OUTPUT]' => $work,
                 '[USER-PASSWORD-FILE]' => self::secretFile($secrets, $userPassword),
                 '[OWNER-PASSWORD-FILE]' => self::secretFile($secrets, $ownerPassword),
                 '[PERMISSIONS]' => (string) self::permissionValue($permissions),
-            ]);
+            ]) !== null);
         } finally {
             Folder::delete($secrets, true);
         }
-
-        if ($output === null || !File::exists($outputPath)) {
+        if (!$written) {
             return false;
         }
 
@@ -210,15 +235,18 @@ final class PDFSecurityHelper {
     /**
      * Entfernt den Passwortschutz. Ohne Benutzerpasswort (nur Rechteschutz)
      * genügt ein leeres Passwort.
+     *
+     * Ein Passwort mit NUL oder Zeilenumbruch trägt die Passwortdatei nicht: Ergebnis
+     * Failed, denn geprüft wurde es nicht.
      */
     public static function decrypt(string $inputPath, string $outputPath, string $password = ''): PdfDecryptResult {
         if (!File::exists($inputPath)) {
             self::logError('PDF-Datei nicht gefunden', ['path' => $inputPath]);
             return PdfDecryptResult::Failed;
         }
-        if ($password !== '' && !self::isValidPassword($password)) {
-            self::logError('Passwort ist ungültig (zu lang, Komma oder Steuerzeichen)');
-            return PdfDecryptResult::WrongPassword;
+        if (preg_match('/[\x00\r\n]/', $password) === 1) {
+            self::logError('Passwort mit NUL oder Zeilenumbruch lässt sich nicht übergeben');
+            return PdfDecryptResult::Failed;
         }
 
         $secrets = self::secretDir();
@@ -226,25 +254,29 @@ final class PDFSecurityHelper {
             return PdfDecryptResult::Failed;
         }
 
+        $result = PdfDecryptResult::Failed;
         try {
-            $output = self::runScript('decrypt', [
-                '[INPUT]' => $inputPath,
-                '[OUTPUT]' => $outputPath,
-                '[USER-PASSWORD-FILE]' => self::secretFile($secrets, $password),
-            ], [2]);
+            $written = StagedOutput::write($outputPath, static function (string $work) use ($inputPath, $secrets, $password, &$result): bool {
+                $output = self::runScript('decrypt', [
+                    '[INPUT]' => $inputPath,
+                    '[OUTPUT]' => $work,
+                    '[USER-PASSWORD-FILE]' => self::secretFile($secrets, $password),
+                ], [2]);
+                if ($output !== null) {
+                    $result = in_array('FALSCHES_PASSWORT', array_map('trim', $output), true) ? PdfDecryptResult::WrongPassword : PdfDecryptResult::Ok;
+                }
+
+                return $result === PdfDecryptResult::Ok;
+            });
         } finally {
             Folder::delete($secrets, true);
         }
 
-        if ($output === null) {
-            return PdfDecryptResult::Failed;
-        }
-        if (in_array('FALSCHES_PASSWORT', array_map('trim', $output), true)) {
+        if ($result === PdfDecryptResult::WrongPassword) {
             self::logInfo('Passwort passt nicht', ['input' => $inputPath]);
-            return PdfDecryptResult::WrongPassword;
+            return $result;
         }
-        if (!File::exists($outputPath)) {
-            self::logError('Entschlüsselte PDF wurde nicht erstellt', ['path' => $outputPath]);
+        if (!$written) {
             return PdfDecryptResult::Failed;
         }
 
@@ -321,7 +353,14 @@ final class PDFSecurityHelper {
             '[SCRIPT]' => PDFPageHelper::scriptPath('pdf-protect.js'),
             '[LIB]' => PDFPageHelper::libraryPath(),
             '[MODE]' => $mode,
-        ] + $replacements);
+        ] + $replacements + [
+            // Nicht jeder Modus braucht alle Argumente. Leer entfallen sie, ungenannt ginge der
+            // Platzhalter wörtlich an das Skript
+            '[OUTPUT]' => '',
+            '[USER-PASSWORD-FILE]' => '',
+            '[OWNER-PASSWORD-FILE]' => '',
+            '[PERMISSIONS]' => '',
+        ]);
         if ($command === null) {
             self::logError('Konnte mutool-pdf-protect Befehl nicht erstellen');
             return null;

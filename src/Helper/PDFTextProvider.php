@@ -295,43 +295,65 @@ final class PDFTextProvider {
 
     /**
      * Wortboxen (seit 0.27.0): aus dem Textlayer (pdftotext -bbox-layout), bei
-     * gescannten PDFs oder leerem Textlayer per OCR. Koordinaten relativ zur
-     * Seitengröße (0–1). Im Prozess gecacht; der OCR-Weg zusätzlich im OcrCache.
+     * gescannten PDFs oder leerem Textlayer per OCR. Tragen nur einzelne Seiten
+     * keinen Text ({@see PDFDocument::ocrPages()}), liest die OCR nur diese (seit
+     * 0.45.0), die übrigen behalten die Wörter ihres Textlayers. Koordinaten relativ
+     * zur Seitengröße (0–1). Im Prozess gecacht; der OCR-Weg zusätzlich im OcrCache.
      *
-     * @return list<WordBox>
+     * @return list<WordBox> nach Seiten geordnet; `confidence` ist nur bei OCR gesetzt
      */
     public function wordBoxes(string $language = 'deu+eng'): array {
         if ($this->wordBoxCache !== null) {
             return $this->wordBoxCache;
         }
         $this->assertNotReplay('word-boxes');
-        $boxes = $this->isScanned() ? [] : PDFWordBoxHelper::fromTextLayer($this->pdfPath);
+        $ocrPages = $this->document()->ocrPages();
+        $boxes = $this->isScanned() && $ocrPages === [] ? [] : PDFWordBoxHelper::fromTextLayer($this->pdfPath);
         if ($boxes === []) {
-            $settings = TesseractReader::ocrSettings();
-            $parameters = [
-                'language' => TesseractDataHelper::resolveModels($language), // Modell statt Sprachcode im Schluessel
-                'dpi' => $settings['dpi'],
-                'psm' => $settings['psm'],
-                'noDict' => $settings['noDict'],
-                'whitelist' => $settings['whitelist'],
-                'deskew' => $settings['preprocess'],
-                'denoise' => $settings['denoise'],
-                'boxes' => 1,
-            ];
-            $cached = OcrCache::get($this->pdfPath, 'word-boxes', $parameters);
-            if ($cached !== null) {
-                $decoded = JsonHelper::decode($cached);
-                $boxes = is_array($decoded) ? array_map(static fn (array $box): WordBox => WordBox::fromArray($box), array_filter($decoded, 'is_array')) : [];
-            } else {
-                $boxes = PDFWordBoxHelper::fromOcr($this->pdfPath, $language);
-                if ($boxes !== []) {
-                    OcrCache::put($this->pdfPath, 'word-boxes', JsonHelper::encode(array_map(static fn (WordBox $box): array => $box->toArray(), $boxes)), $parameters);
-                }
-            }
+            $boxes = $this->ocrWordBoxes($language);
+        } elseif ($ocrPages !== []) {
+            $recognized = $this->ocrWordBoxes($language, $ocrPages);
+            // Ohne OCR-Wörter behält eine Seite, was ihr Textlayer trägt (einen Stempel)
+            $replaced = array_flip(array_map(static fn (WordBox $box): int => $box->page, $recognized));
+            $boxes = [...array_filter($boxes, static fn (WordBox $box): bool => !isset($replaced[$box->page])), ...$recognized];
+            usort($boxes, static fn (WordBox $a, WordBox $b): int => $a->page <=> $b->page);
         }
         $this->logDebug('Wortboxen: ' . count($boxes) . " für: {$this->pdfPath}");
 
-        return $this->wordBoxCache = array_values($boxes);
+        return $this->wordBoxCache = $boxes;
+    }
+
+    /**
+     * @param list<int>|null $pages nur diese Seiten, null = alle
+     * @return list<WordBox>
+     */
+    private function ocrWordBoxes(string $language, ?array $pages = null): array {
+        $settings = TesseractReader::ocrSettings();
+        $parameters = [
+            'language' => TesseractDataHelper::resolveModels($language), // Modell statt Sprachcode im Schluessel
+            'dpi' => $settings['dpi'],
+            'psm' => $settings['psm'],
+            'noDict' => $settings['noDict'],
+            'whitelist' => $settings['whitelist'],
+            'deskew' => $settings['preprocess'],
+            'denoise' => $settings['denoise'],
+            'boxes' => 1,
+        ];
+        if ($pages !== null) {
+            $parameters['pages'] = implode(',', $pages);
+        }
+        $cached = OcrCache::get($this->pdfPath, 'word-boxes', $parameters);
+        if ($cached !== null) {
+            $decoded = JsonHelper::decode($cached);
+
+            return is_array($decoded) ? array_values(array_map(static fn (array $box): WordBox => WordBox::fromArray($box), array_filter($decoded, 'is_array'))) : [];
+        }
+        $boxes = PDFWordBoxHelper::fromOcr($this->pdfPath, $language, pages: $pages);
+        if ($boxes !== []) {
+            OcrCache::put($this->pdfPath, 'word-boxes', JsonHelper::encode(array_map(static fn (WordBox $box): array => $box->toArray(), $boxes)), $parameters);
+        }
+
+        return $boxes;
     }
 
     /**

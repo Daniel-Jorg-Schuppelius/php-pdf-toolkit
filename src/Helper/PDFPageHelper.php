@@ -39,6 +39,12 @@ final class PDFPageHelper {
     /** Reicht für jeden Strich: pdftoppm glättet, auch feine Linien färben einen Bildpunkt */
     private const int BLANK_CHECK_DPI = 36;
 
+    /** Herausgezogene Bilder zusammen: so viele von größtmöglicher Fläche gehen auch aus einer einzelnen Seite */
+    private const int IMAGES_PER_CALL = 10;
+
+    /** Bildpunkte, die auch das kleinste herausgezogene Bild zählt */
+    private const int SMALLEST_IMAGE = 4096;
+
     /** Seiten je Blatt, die page-nup.js kennt; 1 legt jede Seite allein auf das Blatt (Seitengröße ändern) */
     public const NUP_PER_SHEET = [1, 2, 4, 6, 8, 9, 12, 16];
 
@@ -102,8 +108,8 @@ final class PDFPageHelper {
             '[OUTPUT]' => $outputPath,
             '[SEQUENCE]' => $text,
             '[MODE]' => [],
-        ], notes: $notes);
-        if ($pages === null || !File::exists($outputPath)) {
+        ], notes: $notes, written: $written);
+        if ($pages === null || !$written) {
             return null;
         }
 
@@ -137,12 +143,12 @@ final class PDFPageHelper {
                 '[OUTPUT]' => $outputPath,
                 '[SEQUENCE]' => $sequence,
                 '[MODE]' => ['extract', $work],
-            ], notes: $notes);
+            ], notes: $notes, written: $written);
         } finally {
             File::delete($work);
         }
 
-        return $count === null || !File::exists($outputPath) ? null : $count;
+        return $written ? $count : null;
     }
 
     /**
@@ -210,8 +216,8 @@ final class PDFPageHelper {
             '[GAP-MM]' => NumberHelper::toUSFormat($gapMm),
             '[ORIENTATION]' => $orientation,
             '[FRAME]' => $frame ? '1' : '0',
-        ], notes: $notes);
-        if ($sheets === null || !File::exists($outputPath)) {
+        ], notes: $notes, written: $written);
+        if ($sheets === null || !$written) {
             return null;
         }
 
@@ -311,11 +317,11 @@ final class PDFPageHelper {
                 '[COLOR]' => $color,
                 '[FIRST-PAGE]' => (string) $firstPage,
                 '[START]' => (string) $start,
-            ], notes: $notes);
+            ], notes: $notes, written: $written);
         } finally {
             Folder::delete($dir, true);
         }
-        if ($stamped === null || !File::exists($outputPath)) {
+        if ($stamped === null || !$written) {
             return null;
         }
 
@@ -327,6 +333,9 @@ final class PDFPageHelper {
     /**
      * Zieht die eingebetteten Bilder eines Seitenbereichs als PNG heraus
      * (pdfimages); der Dateiname trägt die Seitennummer.
+     *
+     * Hat ein Bild mehr als {@see RasterLimit::maxPixels()} Pixel oder sind es
+     * zusammen zu viele, entsteht keines.
      *
      * @param string $outputDir Verzeichnis (wird angelegt)
      * @param int $firstPage Erste Seite (1-basiert)
@@ -353,30 +362,94 @@ final class PDFPageHelper {
         }
 
         Folder::create($outputDir);
-        $command = $config->buildCommand('pdfimages-extract', [
-            '[FIRST]' => (string) $firstPage,
-            '[LAST]' => (string) $lastPage,
-            '[PDF-FILE]' => $inputPath,
-            '[OUTPUT-PREFIX]' => $outputDir . '/bild',
-        ]);
-        if ($command === null) {
-            self::logError('Konnte pdfimages-Befehl nicht erstellen');
+        $images = self::countImages($inputPath, $firstPage, $lastPage);
+        if ($images === null || $images === 0) {
             return [];
         }
 
-        $output = [];
-        $returnCode = 0;
-        $timeout = ToolTimeout::forRendering($inputPath, $lastPage - $firstPage + 1);
-        if (!Shell::executeShellCommand($command . ' 2>&1', $output, $returnCode, timeout: $timeout) || $returnCode !== 0) {
-            self::logError('pdfimages fehlgeschlagen', ['returnCode' => $returnCode, 'output' => implode("\n", $output)]);
-            return [];
-        }
+        $files = StagedOutput::writeFiles($outputDir, static function (string $work) use ($config, $inputPath, $firstPage, $lastPage): ?int {
+            $command = $config->buildCommand('pdfimages-extract', [
+                '[FIRST]' => (string) $firstPage,
+                '[LAST]' => (string) $lastPage,
+                '[PDF-FILE]' => $inputPath,
+                '[OUTPUT-PREFIX]' => $work . '/bild',
+            ]);
+            if ($command === null) {
+                self::logError('Konnte pdfimages-Befehl nicht erstellen');
+                return null;
+            }
 
-        $files = Folder::findByPattern($outputDir, 'bild-*.png');
-        sort($files, SORT_NATURAL);
+            $output = [];
+            $returnCode = 0;
+            $timeout = ToolTimeout::forRendering($inputPath, $lastPage - $firstPage + 1);
+            if (!Shell::executeShellCommand($command . ' 2>&1', $output, $returnCode, timeout: $timeout) || $returnCode !== 0) {
+                self::logError('pdfimages fehlgeschlagen', ['returnCode' => $returnCode, 'output' => implode("\n", $output)]);
+                return null;
+            }
+
+            return Folder::fileCount($work);
+        });
         self::logInfo('Bilder aus PDF gezogen', ['input' => $inputPath, 'images' => count($files)]);
 
         return $files;
+    }
+
+    /**
+     * Zahl der eingebetteten Bilder eines Seitenbereichs, gelesen ohne sie
+     * auszupacken; null, wenn sie sich nicht lesen lassen oder zu groß sind.
+     *
+     * Ein Bild aus lauter gleichen Punkten packt sich tausendfach: 195 KB PDF
+     * ergaben ein PNG von 40.000 x 40.000 Pixeln. Je Bild gilt deshalb
+     * {@see RasterLimit::maxPixels()}, zusammen so viel, wie auch
+     * {@see renderPages()} über die Seiten schreiben dürfte.
+     */
+    private static function countImages(string $inputPath, int $firstPage, int $lastPage): ?int {
+        $command = Config::getInstance()->commandArguments('pdfimages-list-range', [
+            '[FIRST]' => (string) $firstPage,
+            '[LAST]' => (string) $lastPage,
+            '[PDF-FILE]' => $inputPath,
+        ]);
+        if ($command === null) {
+            return null;
+        }
+
+        $largest = RasterLimit::maxPixels();
+        $total = $largest * max(self::IMAGES_PER_CALL, min(RasterLimit::maxPages(), $lastPage - $firstPage + 1));
+        $count = 0;
+        $pixels = 0;
+        $error = null;
+        // Zeile für Zeile: Eine kleine PDF kann eine Million Bilder nennen
+        $rest = '';
+        $result = Shell::run($command, ToolTimeout::forSize($inputPath), onOutput: static function (string $chunk, bool $isError) use ($largest, $total, &$count, &$pixels, &$error, &$rest): void {
+            if ($isError) {
+                return;
+            }
+            $lines = explode("\n", $rest . $chunk);
+            $rest = (string) array_pop($lines);
+            foreach ($lines as $line) {
+                // "   1     0 image     400   300  rgb  ...": Seite, Nummer, Art, Breite, Höhe
+                if (preg_match('/^\s*\d+\s+\d+\s+\S+\s+(\d+)\s+(\d+)\s/', $line, $m) !== 1) {
+                    continue;
+                }
+                $size = (int) $m[1] * (int) $m[2];
+                $count++;
+                // Auch das kleinste Bild belegt einen Block auf dem Datenträger
+                $pixels += max($size, self::SMALLEST_IMAGE);
+                if ($size > $largest) {
+                    $error ??= "Bild mit {$m[1]} x {$m[2]} Pixeln, erlaubt sind {$largest}";
+                } elseif ($pixels > $total) {
+                    $error ??= "Bilder mit zusammen mehr als {$total} Pixeln";
+                }
+            }
+        });
+        if (!$result->isSuccessful()) {
+            $error = 'Bilder nicht auflistbar (pdfimages -list)';
+        }
+        if ($error !== null) {
+            return self::logErrorAndReturn(null, "Bilder werden nicht herausgezogen: {$error}", ['path' => $inputPath]);
+        }
+
+        return $count;
     }
 
     /**
@@ -453,8 +526,8 @@ final class PDFPageHelper {
                 '[OUTPUT]' => $outputPath,
                 '[DPI]' => (string) $effectiveDpi,
                 '[IMAGES]' => $images,
-            ], ToolTimeout::forSize(...$images));
-            if ($pages === null || !File::exists($outputPath)) {
+            ], ToolTimeout::forSize(...$images), written: $written);
+            if ($pages === null || !$written) {
                 return null;
             }
 
@@ -514,13 +587,13 @@ final class PDFPageHelper {
                 '[ORIENTATION]' => $orientation,
                 // Mehrere Pfade als Liste: ein Argument je Bild
                 '[IMAGES]' => $imagePaths,
-            ], ToolTimeout::forSize(...$imagePaths));
+            ], ToolTimeout::forSize(...$imagePaths), written: $written);
         } finally {
             if ($workDir !== null) {
                 Folder::delete($workDir, true);
             }
         }
-        if ($pages === null || !File::exists($outputPath)) {
+        if ($pages === null || !$written) {
             return null;
         }
 
@@ -652,41 +725,32 @@ final class PDFPageHelper {
             return [];
         }
 
-        Folder::create($outputDir);
-        $prefix = $outputDir . '/page';
-        $command = $config->buildCommand($executable, [
-            '[DPI]' => RasterLimit::format($rasterDpi),
-            '[FIRST]' => (string) $firstPage,
-            '[LAST]' => (string) $lastPage,
-            '[QUALITY]' => (string) max(1, min(100, $quality)),
-            '[PDF-FILE]' => $inputPath,
-            '[OUTPUT-PREFIX]' => $prefix,
-        ], $cropBox ? ['-cropbox'] : []);
-        if ($command === null) {
-            self::logError('Konnte pdftoppm-Befehl nicht erstellen');
-            return [];
-        }
-
-        $output = [];
-        $returnCode = 0;
-        $timeout = ToolTimeout::forRendering($inputPath, $lastPage - $firstPage + 1);
-        if (!Shell::executeShellCommand($command . ' 2>&1', $output, $returnCode, timeout: $timeout) || $returnCode !== 0) {
-            self::logError('pdftoppm fehlgeschlagen', ['returnCode' => $returnCode, 'output' => implode("\n", $output)]);
-            return [];
-        }
+        $expected = $lastPage - $firstPage + 1;
 
         // pdftoppm nummeriert mit führenden Nullen in der Breite der Seitenzahl
-        $extension = $format === 'png' ? 'png' : 'jpg';
-        $files = Folder::findByPattern($outputDir, 'page-*.' . $extension);
-        sort($files, SORT_NATURAL);
+        return StagedOutput::writeFiles($outputDir, static function (string $work) use ($config, $executable, $inputPath, $rasterDpi, $firstPage, $lastPage, $quality, $cropBox, $expected): ?int {
+            $command = $config->buildCommand($executable, [
+                '[DPI]' => RasterLimit::format($rasterDpi),
+                '[FIRST]' => (string) $firstPage,
+                '[LAST]' => (string) $lastPage,
+                '[QUALITY]' => (string) max(1, min(100, $quality)),
+                '[PDF-FILE]' => $inputPath,
+                '[OUTPUT-PREFIX]' => $work . '/page',
+            ], $cropBox ? ['-cropbox'] : []);
+            if ($command === null) {
+                self::logError('Konnte pdftoppm-Befehl nicht erstellen');
+                return null;
+            }
 
-        $expected = $lastPage - $firstPage + 1;
-        if (count($files) !== $expected) {
-            self::logError('pdftoppm hat nicht alle Seiten geschrieben', ['expected' => $expected, 'written' => count($files)]);
-            return [];
-        }
+            $output = [];
+            $returnCode = 0;
+            if (!Shell::executeShellCommand($command . ' 2>&1', $output, $returnCode, timeout: ToolTimeout::forRendering($inputPath, $expected)) || $returnCode !== 0) {
+                self::logError('pdftoppm fehlgeschlagen', ['returnCode' => $returnCode, 'output' => implode("\n", $output)]);
+                return null;
+            }
 
-        return $files;
+            return $expected;
+        });
     }
 
     /**
@@ -728,9 +792,10 @@ final class PDFPageHelper {
 
     /**
      * Ruft ein MuPDF-Skript aus data/mupdf auf; die letzte Ausgabezeile ist
-     * eine Zahl (Seiten oder Blätter des Ergebnisses). Scheitert das Skript,
-     * bleibt keine halbe Ausgabe liegen. Für die Helfer dieses Pakets, nicht
-     * für Aufrufer von außen.
+     * eine Zahl (Seiten oder Blätter des Ergebnisses). Die Ausgabedatei kommt
+     * über {@see StagedOutput} an ihren Platz, scheitert das Skript, bleibt
+     * das Ziel unberührt. Für die Helfer dieses Pakets, nicht für Aufrufer von
+     * außen.
      *
      * @param array<string, string|list<string>> $replacements
      * @param float|null $timeout Zeitgrenze in Sekunden; null = nach Größe von [INPUT] ({@see ToolTimeout::forSize()})
@@ -739,28 +804,30 @@ final class PDFPageHelper {
      * @param-out list<PdfToolNote> $notes
      * @param array<string>|null $lines Ausgabezeilen eines gelungenen Laufs
      * @param-out array<string> $lines
+     * @param bool|null $written ob dieser Lauf die Ausgabedatei geschrieben hat; manche Skripte
+     *        lassen es, wenn nichts zu tun war
+     * @param-out bool $written
      */
-    public static function runScript(string $executable, string $script, array $replacements, ?float $timeout = null, ?array &$notes = null, ?array &$lines = null): ?int {
-        $output = $replacements['[OUTPUT]'] ?? '';
-        $before = is_string($output) ? self::fileStamp($output) : null;
-        $result = self::executeScript($executable, $script, $replacements, $timeout, $notes, $lines);
-        // Ein Skript, das seine eigene Ausgabe verwirft, hat sie schon geschrieben
-        if ($result === null && is_string($output) && self::fileStamp($output) !== $before) {
-            File::delete($output);
+    public static function runScript(string $executable, string $script, array $replacements, ?float $timeout = null, ?array &$notes = null, ?array &$lines = null, ?bool &$written = null): ?int {
+        $notes = [];
+        $lines = [];
+        $written = false;
+        $outputPath = $replacements['[OUTPUT]'] ?? '-';
+        // "-": nur Antwortzeilen; ein Ordner nimmt je Teil eine Datei auf, ihn räumt der Aufrufer
+        if (!is_string($outputPath) || in_array($outputPath, ['', '-'], true) || Folder::exists($outputPath)) {
+            return self::executeScript($executable, $script, $replacements, $timeout, $notes, $lines);
         }
 
-        return $result;
-    }
+        $result = null;
+        $produced = false;
+        $written = StagedOutput::write($outputPath, static function (string $work) use ($executable, $script, $replacements, $timeout, &$notes, &$lines, &$result, &$produced): bool {
+            $result = self::executeScript($executable, $script, ['[OUTPUT]' => $work] + $replacements, $timeout, $notes, $lines);
 
-    /** Zeit und Größe einer Datei; null, wenn es sie nicht gibt */
-    private static function fileStamp(string $path): ?string {
-        clearstatcache(true, $path);
-        // Beim Zerlegen in Einzeldateien ist die Ausgabe ein Ordner
-        if (!File::isFile($path)) {
-            return null;
-        }
+            return $produced = $result !== null && File::exists($work);
+        });
 
-        return File::modifiedTime($path) . ':' . File::size($path);
+        // Fertig, aber nicht ans Ziel gekommen: kein Ergebnis
+        return $produced && !$written ? null : $result;
     }
 
     /**
@@ -818,6 +885,11 @@ final class PDFPageHelper {
                 'returnCode' => $returnCode,
                 'output' => implode("\n", $output),
             ]);
+
+            // Was der erste Versuch geschrieben hat, darf nicht als Ergebnis des zweiten gelten
+            if (is_string($replacements['[OUTPUT]'] ?? null) && File::isFile($replacements['[OUTPUT]'])) {
+                File::delete($replacements['[OUTPUT]']);
+            }
 
             return self::retryAfterRewrite($executable, $script, $replacements, $timeout, $notes);
         }

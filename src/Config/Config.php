@@ -29,6 +29,13 @@ use RuntimeException;
  * typisierte Executables für PDF-Operationen bereit.
  */
 final class Config extends ConfigAbstract {
+    /** Platzhalter aus config/executables.json, an deren Stelle ein Pfad oder eine Liste von Pfaden steht */
+    private const array PATH_PLACEHOLDERS = [
+        '[DATA-FILE]', '[FILES]', '[IMAGE]', '[IMAGES]', '[INPUT]', '[INPUT-FILES]', '[LIB]',
+        '[OUTPUT]', '[OUTPUT-FILE]', '[OUTPUT-PATTERN]', '[OUTPUT-PREFIX]', '[OWNER-PASSWORD-FILE]', '[PARAMS-FILE]',
+        '[PDF-FILE]', '[ROOT]', '[SCRIPT]', '[SIDECAR]', '[TEXT-FILE]', '[TRACE-FILE]', '[USER-PASSWORD-FILE]',
+    ];
+
     /** Ob der installierte CommandBuilder Listen als Platzhalterwert annimmt (null = noch nicht geprueft). */
     private static ?bool $builderTakesLists = null;
 
@@ -133,7 +140,7 @@ final class Config extends ConfigAbstract {
      * @param list<string> $extraArgs
      */
     public function buildCommand(string $name, array $replacements = [], array $extraArgs = []): ?string {
-        return parent::buildCommand($name, self::listReplacements($replacements), $extraArgs);
+        return parent::buildCommand($name, self::listReplacements(self::guardPaths($replacements)), $extraArgs);
     }
 
     /**
@@ -144,7 +151,62 @@ final class Config extends ConfigAbstract {
      * @param list<string> $extraArgs
      */
     public function buildJavaCommand(string $name, array $replacements = [], array $extraArgs = []): ?string {
-        return parent::buildJavaCommand($name, self::listReplacements($replacements), $extraArgs);
+        return parent::buildJavaCommand($name, self::listReplacements(self::guardPaths($replacements)), $extraArgs);
+    }
+
+    /**
+     * Programm und Argumente eines Shell-Werkzeugs mit ersetzten Platzhaltern als
+     * Liste für {@see \CommonToolkit\Helper\Shell::run()}, das ohne Shell auskommt.
+     *
+     * @param array<string, string> $replacements
+     * @return list<string>|null null, wenn das Werkzeug nicht konfiguriert ist
+     */
+    public function commandArguments(string $name, array $replacements = []): ?array {
+        $config = self::getExecutable($name);
+        $path = $config['path'] ?? null;
+        if (!is_string($path) || $path === '') {
+            return self::logErrorAndReturn(null, 'Werkzeug ist nicht konfiguriert', ['executable' => $name]);
+        }
+        foreach (array_intersect(array_keys($replacements), self::PATH_PLACEHOLDERS) as $placeholder) {
+            $replacements[$placeholder] = self::guardPath($placeholder, $replacements[$placeholder]);
+        }
+        $arguments = [$path];
+        foreach ((array) ($config['arguments'] ?? []) as $argument) {
+            $argument = (string) $argument;
+            $arguments[] = $replacements[$argument] ?? strtr($argument, $replacements);
+        }
+
+        return $arguments;
+    }
+
+    /**
+     * Ein relativer Dateiname, der mit "-" oder "@" beginnt, wäre für das Werkzeug
+     * eine Option bzw. eine Datei mit Optionen (gs, qpdf): Aus "-v" wird "./-v".
+     */
+    public static function pathArgument(string $path): string {
+        return str_starts_with($path, '-') || str_starts_with($path, '@') ? './' . $path : $path;
+    }
+
+    /**
+     * Wendet {@see pathArgument()} auf alle Platzhalter an, die für einen Pfad stehen.
+     *
+     * @param array<string, string|list<string>> $replacements
+     * @return array<string, string|list<string>>
+     */
+    private static function guardPaths(array $replacements): array {
+        foreach (array_intersect(array_keys($replacements), self::PATH_PLACEHOLDERS) as $placeholder) {
+            $value = $replacements[$placeholder];
+            $replacements[$placeholder] = is_array($value)
+                ? array_map(static fn (string $path): string => self::guardPath($placeholder, $path), $value)
+                : self::guardPath($placeholder, $value);
+        }
+
+        return $replacements;
+    }
+
+    private static function guardPath(string $placeholder, string $path): string {
+        // "-" als Ausgabe ist die Standardausgabe
+        return $path === '-' && $placeholder === '[OUTPUT]' ? $path : self::pathArgument($path);
     }
 
     /**

@@ -50,6 +50,25 @@ final class PDFReaderRegistryTest extends BaseTestCase {
         }
     }
 
+    public function test_reader_info_lists_every_reader(): void {
+        $registry = PDFReaderRegistry::getInstance();
+        $info = $registry->getReaderInfo();
+
+        $this->assertEqualsCanonicalizing(PDFReaderType::cases(), array_column($info, 'type'));
+        $priorities = array_column($info, 'priority');
+        $sorted = $priorities;
+        sort($sorted);
+        $this->assertSame($sorted, $priorities);
+
+        $available = array_values(array_filter($info, static fn (array $entry): bool => $entry['available']));
+        $this->assertSame($registry->getAvailableReaderTypes(), array_column($available, 'type'));
+
+        $byName = array_column($info, null, 'name');
+        $this->assertTrue($byName['pdftotext']['supportsTextPdfs']);
+        $this->assertFalse($byName['pdftotext']['supportsScannedPdfs']);
+        $this->assertTrue($byName['tesseract']['supportsScannedPdfs']);
+    }
+
     public function test_has_available_readers(): void {
         $registry = PDFReaderRegistry::getInstance();
         $this->assertGreaterThan(0, $registry->count(), 'Mindestens ein Reader sollte verfügbar sein');

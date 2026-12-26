@@ -108,14 +108,11 @@ final class PDFPageExtrasHelper {
         if (!self::isAvailable()) {
             return null;
         }
-        // Das Skript schreibt nur, wenn etwas zu tun war
-        if (File::exists($outputPath)) {
-            File::delete($outputPath);
-        }
-        if (PDFPageHelper::runScript('mutool-page-extras', 'page-extras.js', ['[INPUT]' => $inputPath, '[OUTPUT]' => $outputPath, '[ACTION]' => $action], notes: $notes) === null) {
+        if (PDFPageHelper::runScript('mutool-page-extras', 'page-extras.js', ['[INPUT]' => $inputPath, '[OUTPUT]' => $outputPath, '[ACTION]' => $action], notes: $notes, written: $written) === null) {
             return null;
         }
 
-        return File::exists($outputPath);
+        // Das Skript schreibt nur, wenn etwas zu tun war
+        return $written;
     }
 }

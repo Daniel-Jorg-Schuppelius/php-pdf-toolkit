@@ -153,13 +153,17 @@ final class PDFSplitHelper {
     /**
      * Vereinzelt eine Seite mit pdfseparate nach <tempDir>/p-<seite>.pdf.
      */
-    private static function separatePage(string $pdfseparate, string $inputPath, string $tempDir, int $page): bool {
-        // pdfseparate setzt %d im Muster durch die Seitennummer
-        $command = escapeshellarg($pdfseparate) . ' -f ' . $page . ' -l ' . $page . ' '
-            . escapeshellarg($inputPath) . ' ' . escapeshellarg($tempDir . '/p-%d.pdf');
+    private static function separatePage(string $inputPath, string $tempDir, int $page): bool {
+        $command = Config::getInstance()->buildCommand('pdfseparate', [
+            '[FIRST]' => (string) $page,
+            '[LAST]' => (string) $page,
+            '[INPUT]' => $inputPath,
+            // pdfseparate setzt %d im Muster durch die Seitennummer
+            '[OUTPUT-PATTERN]' => $tempDir . '/p-%d.pdf',
+        ]);
         $output = [];
         $returnCode = 0;
-        if (!Shell::executeShellCommand($command, $output, $returnCode, timeout: ToolTimeout::forSize($inputPath)) || $returnCode !== 0) {
+        if ($command === null || !Shell::executeShellCommand($command, $output, $returnCode, timeout: ToolTimeout::forSize($inputPath)) || $returnCode !== 0) {
             self::logError('PDF-Seite konnte nicht vereinzelt werden (pdfseparate)', [
                 'page' => $page,
                 'returnCode' => $returnCode,
@@ -236,13 +240,24 @@ final class PDFSplitHelper {
     }
 
     /**
-     * Ein Werkzeug nach dem anderen; ein gescheitertes hinterlässt nichts.
-     *
      * @param list<int> $pages
      * @param list<string> $ranges dieselben Seiten in der Schreibweise von mutool und pdftk ("2-5" oder "1", "3")
      * @param list<PdfToolNote> $notes
      */
     private static function extract(string $inputPath, string $outputPath, array $pages, array $ranges, array &$notes): bool {
+        return StagedOutput::write($outputPath, static function (string $work) use ($inputPath, $pages, $ranges, &$notes): bool {
+            return self::extractWithFirstTool($inputPath, $work, $pages, $ranges, $notes);
+        });
+    }
+
+    /**
+     * Ein Werkzeug nach dem anderen; ein gescheitertes hinterlässt nichts.
+     *
+     * @param list<int> $pages
+     * @param list<string> $ranges
+     * @param list<PdfToolNote> $notes
+     */
+    private static function extractWithFirstTool(string $inputPath, string $outputPath, array $pages, array $ranges, array &$notes): bool {
         $expected = count($pages);
         $extras = PDFPageExtrasHelper::inspect($inputPath);
         $hasExtras = $extras !== null && $extras['annotations'] + $extras['hiddenLayers'] > 0;
@@ -358,10 +373,6 @@ final class PDFSplitHelper {
      * @param list<int> $pages
      */
     private static function extractPagesWithPoppler(string $inputPath, string $outputPath, array $pages): bool {
-        $config = Config::getInstance();
-        $pdfseparate = $config->getExecutablePathWithFallback('pdfseparate');
-        $pdfunite = $config->getExecutablePathWithFallback('pdfunite');
-
         $tempDir = TempPath::directory('pdf-split-poppler');
 
         try {
@@ -369,7 +380,7 @@ final class PDFSplitHelper {
             foreach ($pages as $page) {
                 $single = $tempDir . '/p-' . $page . '.pdf';
                 // Eine Seite, die mehrfach gewünscht ist, wird nur einmal vereinzelt
-                if (!File::exists($single) && !self::separatePage($pdfseparate, $inputPath, $tempDir, $page)) {
+                if (!File::exists($single) && !self::separatePage($inputPath, $tempDir, $page)) {
                     return false;
                 }
                 $singles[] = $single;
@@ -379,15 +390,10 @@ final class PDFSplitHelper {
                 return File::copyStream($singles[0], $outputPath);
             }
 
-            $parts = [escapeshellarg($pdfunite)];
-            foreach ($singles as $single) {
-                $parts[] = escapeshellarg($single);
-            }
-            $parts[] = escapeshellarg($outputPath);
-
+            $command = Config::getInstance()->buildCommand('pdfunite', ['[INPUT-FILES]' => $singles, '[OUTPUT]' => $outputPath]);
             $output = [];
             $returnCode = 0;
-            if (!Shell::executeShellCommand(implode(' ', $parts), $output, $returnCode, timeout: ToolTimeout::forSize(...$singles)) || $returnCode !== 0) {
+            if ($command === null || !Shell::executeShellCommand($command, $output, $returnCode, timeout: ToolTimeout::forSize(...$singles)) || $returnCode !== 0) {
                 self::logError('PDF-Seiten konnten nicht zusammengefügt werden (pdfunite)', [
                     'returnCode' => $returnCode,
                     'output' => implode("\n", $output),

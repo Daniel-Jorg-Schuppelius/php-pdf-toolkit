@@ -12,11 +12,13 @@ declare(strict_types=1);
 
 namespace Tests\Registries;
 
+use ERRORToolkit\LoggerRegistry;
 use InvalidArgumentException;
 use PDFToolkit\Entities\PDFContent;
 use PDFToolkit\Enums\PDFWriterType;
 use PDFToolkit\Registries\PDFWriterRegistry;
 use PHPUnit\Framework\Attributes\Group;
+use Psr\Log\{AbstractLogger, LogLevel};
 use Tests\Contracts\BaseTestCase;
 
 final class PDFWriterRegistryTest extends BaseTestCase {
@@ -54,7 +56,7 @@ final class PDFWriterRegistryTest extends BaseTestCase {
             static fn (string $class): bool => str_contains((string) (new \ReflectionClass($class))->getDocComment(), '@deprecated'),
         ));
 
-        $this->assertCount(3, $classes);
+        $this->assertEqualsCanonicalizing(array_column(PDFWriterType::cases(), 'value'), array_map(static fn (string $class): string => $class::getType()->value, $classes), 'Jeder Schreiber-Typ steht in der Liste');
         $this->assertSame([], $deprecated);
     }
 
@@ -82,12 +84,72 @@ final class PDFWriterRegistryTest extends BaseTestCase {
         $this->assertSame(PDFWriterType::Wkhtmltopdf, $wkhtmltopdf::getType());
     }
 
-    public function test_get_non_existent_writer(): void {
-        // Es gibt keinen "nonexistent" Writer mehr, wir prüfen nur ob getByType mit Zugferd null gibt wenn nicht registriert
-        // Zugferd ist nicht in der Standard-Liste der Writer
-        $writers = $this->registry->getAvailableWriterTypes();
-        // Dieser Test ist jetzt überflüssig da Enum typsicher ist
-        $this->assertIsArray($writers);
+    /**
+     * Ein Inhalt mit Rechnungs-XML ist eine E-Rechnung: Ohne eingebettete XML wäre das
+     * Ergebnis ein Bild der Rechnung, gleich welcher Schreiber gewünscht ist.
+     */
+    public function test_invoice_xml_ends_up_in_the_file(): void {
+        $content = PDFContent::fromHtml('<p>Rechnung</p>', ['invoice_xml' => '<x/>']);
+        $path = sys_get_temp_dir() . '/registry_zugferd_' . uniqid() . '.pdf';
+
+        try {
+            foreach ([PDFWriterType::Zugferd, null, PDFWriterType::Dompdf] as $preferred) {
+                $name = $preferred->value ?? 'ohne Wunsch';
+
+                $this->assertTrue($this->registry->createPdf($content, $path, [], $preferred), $name);
+                $this->assertStringContainsString('factur-x.xml', (string) file_get_contents($path), $name);
+                $this->assertStringContainsString('factur-x.xml', (string) $this->registry->createPdfString($content, [], $preferred), $name);
+            }
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    /** Scheitert die E-Rechnung, übernimmt kein Schreiber, der sie nicht einbettet. */
+    public function test_failed_invoice_is_not_replaced_by_a_plain_pdf(): void {
+        $content = PDFContent::fromHtml('<p>Rechnung</p>', ['invoice_xml' => '<x/>']);
+        $path = sys_get_temp_dir() . '/registry_zugferd_' . uniqid() . '.pdf';
+        $options = ['zugferd_profile' => 'unbekannt'];
+
+        $this->assertFalse($this->registry->createPdf($content, $path, $options));
+        $this->assertFileDoesNotExist($path);
+        $this->assertNull($this->registry->createPdfString($content, $options));
+    }
+
+    public function test_zugferd_without_invoice_xml_fails(): void {
+        $content = PDFContent::fromHtml('<p>Rechnung</p>');
+        $path = sys_get_temp_dir() . '/registry_zugferd_' . uniqid() . '.pdf';
+
+        $this->assertFalse($this->registry->createPdf($content, $path, [], PDFWriterType::Zugferd));
+        $this->assertFileDoesNotExist($path);
+        $this->assertNull($this->registry->createPdfString($content, [], PDFWriterType::Zugferd));
+    }
+
+    /** Ein anderer Schreiber setzt das Dokument womöglich anders; der Ersatz steht deshalb im Protokoll. */
+    public function test_replacing_the_preferred_writer_is_logged_as_a_warning(): void {
+        if ($this->registry->getByType(PDFWriterType::Wkhtmltopdf)?->isAvailable() === true) {
+            $this->markTestSkipped('wkhtmltopdf ist installiert');
+        }
+        $warnings = [];
+        LoggerRegistry::setLogger(new class($warnings) extends AbstractLogger {
+            /** @param list<string> $warnings */
+            public function __construct(private array &$warnings) {}
+
+            public function log($level, string|\Stringable $message, array $context = []): void {
+                if ($level === LogLevel::WARNING) {
+                    $this->warnings[] = $message . ' ' . json_encode($context);
+                }
+            }
+        });
+
+        try {
+            $this->assertNotNull($this->registry->createPdfString(PDFContent::fromHtml('<p>Test</p>'), [], PDFWriterType::Wkhtmltopdf));
+        } finally {
+            LoggerRegistry::resetLogger();
+        }
+
+        $this->assertCount(1, $warnings, implode("\n", $warnings));
+        $this->assertStringContainsString('wkhtmltopdf', $warnings[0]);
     }
 
     public function test_get_writer_info(): void {

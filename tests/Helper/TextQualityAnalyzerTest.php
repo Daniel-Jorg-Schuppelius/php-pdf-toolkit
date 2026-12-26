@@ -119,6 +119,14 @@ final class TextQualityAnalyzerTest extends BaseTestCase {
         }
     }
 
+    /** Lässt sich der Leerraum nicht zusammenfassen, zählt der Text, wie er ist - vorher ein TypeError. */
+    public function test_scheiternde_normalisierung_bewertet_den_unveraenderten_text(): void {
+        $probe = $this->underExhaustedPcreLimit('missing-chars');
+
+        $this->assertNull($probe['class'], (string) $probe['message']);
+        $this->assertEquals(100, $probe['result']);
+    }
+
     /** pdftotext beendet auch die letzte Seite mit einem Seitenvorschub. */
     public function test_seitenbewertung_zaehlt_nur_seiten_des_dokuments(): void {
         $page = "Sehr geehrte Damen und Herren, wir liefern die bestellte Ware am Montag und danken für Ihren Auftrag.\n";
