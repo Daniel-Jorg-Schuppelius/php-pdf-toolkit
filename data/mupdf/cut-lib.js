@@ -27,6 +27,9 @@ var CUT_SLACK = 0.75;
 // Weiter ragt kein Buchstabe ueber die Kante; mehr Rand bliebe sonst stehen
 var CUT_MAX_GROW = 72;
 
+// So viele Buchstaben neben der Kante werden je Seite einzeln entfernt
+var CUT_MAX_STRAYS = 1000;
+
 // Zusaetzlicher Abstand in Punkten beim zweiten Versuch
 var CUT_EXTRA = 12;
 
@@ -135,11 +138,12 @@ function sameLooks(before, after) {
 //                          Verschiebt oder verfaerbt sich etwas, aendern sie sich
 //   looks                - Bilder, die ueber die Kante reichen (imageLook)
 //   grow                 - wie weit Buchstaben ueber die Kante ragen (Anzeige: links, oben, rechts, unten)
+//   strays               - Mitte der Buchstaben, von denen nichts in den Ausschnitt ragt
 // Koordinaten der Anzeige: sichtbare Seite, y nach unten.
 function pageMarks(doc, index) {
     var page = doc.loadPage(index);
     var view = typeof page.getBounds === "function" ? page.getBounds() : page.bound();
-    var marks = { view: view, inside: 0, outside: 0, place: 0, tone: 0, looks: [], grow: [0, 0, 0, 0] };
+    var marks = { view: view, inside: 0, outside: 0, place: 0, tone: 0, looks: [], grow: [0, 0, 0, 0], strays: [] };
 
     // paint = [Farbwerte, Deckkraft, Strich]
     function toneOf(paint) {
@@ -167,7 +171,14 @@ function pageMarks(doc, index) {
                 var advance = 0.5;
                 try { advance = font.advanceGlyph(glyph, 0) || 0.5; } catch (e) { advance = 0.5; }
                 var bounds = rectBounds([0, -0.2, advance, 0.8], multiply(trm, ctm));
-                if (!count(bounds, paint)) return;
+                if (!count(bounds, paint)) {
+                    if (isBeyond(bounds, view, -0.01) && marks.strays.length <= CUT_MAX_STRAYS) {
+                        var x = (bounds[0] + bounds[2]) / 2, y = (bounds[1] + bounds[3]) / 2;
+                        var w = (bounds[2] - bounds[0]) / 10, h = (bounds[3] - bounds[1]) / 10;
+                        marks.strays.push([x - w, y - h, x + w, y + h]);
+                    }
+                    return;
+                }
                 // MuPDF misst Buchstaben nach Ober- und Unterlaenge der Schrift, also hoeher
                 var loose = rectBounds([0, -0.35, advance, 1.25], multiply(trm, ctm));
                 var over = [view[0] - loose[0], view[1] - loose[1], loose[2] - view[2], loose[3] - view[3]];
@@ -488,29 +499,34 @@ function erasesPixels(page) {
     return typeof page.process === "function";
 }
 
-// Schwaerzt vier Streifen rund um die sichtbare Seite, ohne schwarze Flaeche;
+// Schwaerzt Rechtecke der Anzeige ohne schwarze Flaeche; images, lines und text
+// wie bei redactOutside()
+function redactAreas(doc, index, page, areas, images, lines, text) {
+    var unit = lookup(page, "UserUnit");
+    var scale = isMissing(unit) || !(unit.valueOf() > 0) ? 1 : unit.valueOf();
+    var loaded = doc.loadPage(index);
+    for (var s = 0; s < areas.length; s++) {
+        var annot = loaded.createAnnotation("Redact");
+        annot.setRect([0, 0, 1, 1]);
+        if (typeof annot.update === "function") annot.update();
+        for (var i = 0; i < 4; i++) areas[s][i] /= scale;
+        placeRedaction(doc, page, userRect(page, areas[s]));
+    }
+    loaded.applyRedactions(false, images, lines, text);
+    if (hasKey(page, "Annots") && page.get("Annots").length === 0) page.delete("Annots");
+}
+
+// Schwaerzt vier Streifen rund um die sichtbare Seite;
 // keep = Abstand der Streifen zur Kante (Anzeige: links, oben, rechts, unten)
 function redactAround(doc, index, page, view, keep, images, lines, text) {
     var far = 20000;
     var inner = [view[0] - keep[0], view[1] - keep[1], view[2] + keep[2], view[3] + keep[3]];
-    var strips = [
+    redactAreas(doc, index, page, [
         [inner[0] - far, inner[1] - far, inner[0], inner[3] + far],
         [inner[2], inner[1] - far, inner[2] + far, inner[3] + far],
         [inner[0] - far, inner[1] - far, inner[2] + far, inner[1]],
         [inner[0] - far, inner[3], inner[2] + far, inner[3] + far]
-    ];
-    var unit = lookup(page, "UserUnit");
-    var scale = isMissing(unit) || !(unit.valueOf() > 0) ? 1 : unit.valueOf();
-    var loaded = doc.loadPage(index);
-    for (var s = 0; s < strips.length; s++) {
-        var annot = loaded.createAnnotation("Redact");
-        annot.setRect([0, 0, 1, 1]);
-        if (typeof annot.update === "function") annot.update();
-        for (var i = 0; i < 4; i++) strips[s][i] /= scale;
-        placeRedaction(doc, page, userRect(page, strips[s]));
-    }
-    loaded.applyRedactions(false, images, lines, text);
-    if (hasKey(page, "Annots") && page.get("Annots").length === 0) page.delete("Annots");
+    ], images, lines, text);
 }
 
 // Seit 1.24 lassen sich Text, Bilder und Linien einzeln schwaerzen
@@ -531,6 +547,26 @@ function redactOutside(doc, index, page, marks, extra) {
     var loaded = doc.loadPage(index);
     if (separatesKinds(loaded)) redactAround(doc, index, page, marks.view, [0, 0, 0, 0], 2, 1, 1);
     redactAround(doc, index, page, marks.view, keep, erasesPixels(loaded) ? 0 : 2, 0, 0);
+}
+
+// Ragt ein Buchstabe ueber die Kante, bleiben daneben andere stehen, die ganz
+// ausserhalb liegen: Der Streifen beginnt erst hinter dem, der am weitesten ragt.
+// Sie gehen einzeln, jeder an seiner Mitte. Liefert die neue Zaehlung oder null,
+// wenn danach innen etwas fehlt; die Seite ist dann wieder wie vorher.
+function redactStrays(doc, index, page, marks) {
+    var contents = page.get("Contents"), resources = page.get("Resources");
+    redactAreas(doc, index, page, marks.strays, erasesPixels(doc.loadPage(index)) ? 0 : 2, 0, 0);
+    var after = pageMarks(doc, index);
+    if (sameInside(marks, after)) return after;
+    page.put("Contents", contents);
+    page.put("Resources", resources);
+    return null;
+}
+
+// Steht innen noch dasselbe, an derselben Stelle und in derselben Farbe?
+function sameInside(before, after) {
+    return after.inside === before.inside && Math.abs(after.place - before.place) <= 0.5 + 0.05 * before.inside
+        && Math.abs(after.tone - before.tone) <= 0.05 + 0.002 * before.inside && sameLooks(before.looks, after.looks);
 }
 
 // Ungenutzte Ressourcen entfernen; false = nicht lesbar
@@ -579,8 +615,9 @@ function cutPage(doc, index) {
             // Ein eigener Strom: Andere Seiten koennen denselben benutzen
             write(content.buffer);
             redactOutside(doc, index, page, before, extra);
-            repairInlineImages(doc, page);
             after = pageMarks(doc, index);
+            if (after.strays.length > 0 && after.strays.length <= CUT_MAX_STRAYS && sameInside(before, after)) after = redactStrays(doc, index, page, after) || after;
+            repairInlineImages(doc, page);
             // Linien und Flaechen kennt die Schwaerzung vor 1.24 nicht, Formen und leere
             // Auszeichnungen laesst sie immer stehen
             var loaded = doc.loadPage(index);
@@ -596,8 +633,7 @@ function cutPage(doc, index) {
         } catch (e) {
             return restore();
         }
-        if (after.inside === before.inside && Math.abs(after.place - before.place) <= 0.5 + 0.05 * before.inside
-            && Math.abs(after.tone - before.tone) <= 0.05 + 0.002 * before.inside && sameLooks(before.looks, after.looks)) {
+        if (sameInside(before, after)) {
             if (after.outside > 0 || unsure) return false;
             if (before.looks.length === 0) return true;
             return erasesPixels(doc.loadPage(index)) && !after.looks.some(function (look) { return look.hidden; });
