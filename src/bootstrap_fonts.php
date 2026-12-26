@@ -49,6 +49,7 @@ use Com\Tecnick\Pdf\Tcpdf as TcLibPdf;
         ? $envPath
         : \dirname(__DIR__) . '/data/fonts';
 
+    // @phpstan-ignore commonToolkit.preferHelper (läuft beim Laden des Autoloaders, vor jeder Konfiguration des Toolkits)
     if (!\is_dir($path)) {
         return;
     }

@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace PDFToolkit\Helper;
 
+use CommonToolkit\Helper\Data\NumberHelper;
 use CommonToolkit\Helper\FileSystem\{File, Folder};
 use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Config\Config;
@@ -77,8 +78,8 @@ final class PDFCropHelper {
         // PostScript-Befehl für PageOffset
         $postscript = sprintf(
             '<</PageOffset [%s %s]>> setpagedevice',
-            number_format(-$x, 2, '.', ''),
-            number_format(-$y, 2, '.', '')
+            NumberHelper::toUSFormat(-$x),
+            NumberHelper::toUSFormat(-$y)
         );
 
         // Seitenauswahl aufbauen (leere Platzhalter werden vom CommandBuilder übersprungen)
@@ -88,8 +89,8 @@ final class PDFCropHelper {
         $output = [];
         $returnCode = 0;
         $ok = ConfinedTool::execute('gs-crop', [
-            '[WIDTH]' => number_format($width, 2, '.', ''),
-            '[HEIGHT]' => number_format($height, 2, '.', ''),
+            '[WIDTH]' => NumberHelper::toUSFormat($width),
+            '[HEIGHT]' => NumberHelper::toUSFormat($height),
             '[FIRST-PAGE]' => $firstPage,
             '[LAST-PAGE]' => $lastPage,
             '[OUTPUT]' => $outputPath,
@@ -410,8 +411,8 @@ final class PDFCropHelper {
         $output = [];
         $returnCode = 0;
         $ok = ConfinedTool::execute('gs-resize', [
-            '[WIDTH]' => number_format($widthPt, 2, '.', ''),
-            '[HEIGHT]' => number_format($heightPt, 2, '.', ''),
+            '[WIDTH]' => NumberHelper::toUSFormat($widthPt),
+            '[HEIGHT]' => NumberHelper::toUSFormat($heightPt),
             '[IMAGE-FILTERS]' => $lossless ? self::LOSSLESS_IMAGES : '',
             '[OUTPUT]' => $outputPath,
             '[INPUT]' => $inputPath,
@@ -683,10 +684,10 @@ final class PDFCropHelper {
             '[COLUMNS]' => (string) $columns,
             '[FIRST-PAGE]' => (string) max(1, $firstPage),
             '[LAST-PAGE]' => (string) max(0, $lastPage),
-            '[MARGIN-TOP]' => number_format(max(0.0, (float) $mTop), 2, '.', ''),
-            '[MARGIN-RIGHT]' => number_format(max(0.0, (float) $mRight), 2, '.', ''),
-            '[MARGIN-BOTTOM]' => number_format(max(0.0, (float) $mBottom), 2, '.', ''),
-            '[MARGIN-LEFT]' => number_format(max(0.0, (float) $mLeft), 2, '.', ''),
+            '[MARGIN-TOP]' => NumberHelper::toUSFormat(max(0.0, (float) $mTop)),
+            '[MARGIN-RIGHT]' => NumberHelper::toUSFormat(max(0.0, (float) $mRight)),
+            '[MARGIN-BOTTOM]' => NumberHelper::toUSFormat(max(0.0, (float) $mBottom)),
+            '[MARGIN-LEFT]' => NumberHelper::toUSFormat(max(0.0, (float) $mLeft)),
             '[LAYOUT]' => $separate ? 'separate' : 'single',
         ], notes: $notes);
         if ($pages === null) {

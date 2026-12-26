@@ -12,7 +12,7 @@ declare(strict_types=1);
 
 namespace PDFToolkit\Helper;
 
-use CommonToolkit\Helper\Data\NumberHelper;
+use CommonToolkit\Helper\Data\{JsonHelper, NumberHelper};
 use CommonToolkit\Helper\FileSystem\{File, Folder};
 use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Config\Config;
@@ -199,7 +199,7 @@ final class TesseractDataHelper {
 
         $table = ['commit' => '', 'files' => []];
         $path = self::getLocalDataPath() . '/' . self::CHECKSUM_FILE;
-        $raw = File::exists($path) ? json_decode((string) File::read($path), true) : null;
+        $raw = File::exists($path) ? JsonHelper::tryDecode(File::read($path)) : null;
         if (is_array($raw) && is_string($raw['commit'] ?? null) && preg_match('/^[0-9a-f]{40}$/', $raw['commit']) === 1 && is_array($raw['files'] ?? null)) {
             $table['commit'] = $raw['commit'];
             foreach ($raw['files'] as $name => $entry) {
@@ -221,8 +221,7 @@ final class TesseractDataHelper {
         if (!Folder::exists($path)) {
             return false;
         }
-        $files = glob($path . '/*.traineddata');
-        return !empty($files);
+        return Folder::findByPattern($path, '*.traineddata') !== [];
     }
 
     /**
@@ -557,8 +556,8 @@ final class TesseractDataHelper {
                 return false;
             }
 
-            $size = filesize($tempFile);
-            if ($size !== $expected['size'] || !hash_equals($expected['sha256'], (string) hash_file('sha256', $tempFile))) {
+            $size = File::size($tempFile);
+            if ($size !== $expected['size'] || !hash_equals($expected['sha256'], File::hash($tempFile))) {
                 self::logError("Heruntergeladene Datei passt nicht zur Pruefsumme, verworfen: $name ($size Bytes)");
                 File::delete($tempFile);
                 return false;
@@ -646,6 +645,7 @@ final class TesseractDataHelper {
         }
 
         foreach (self::SYSTEM_DATA_PATHS as $pattern) {
+            // @phpstan-ignore commonToolkit.preferHelper (Platzhalter mitten im Pfad, Folder::findByPattern() kennt sie nur am Ende)
             $matches = glob($pattern, GLOB_ONLYDIR) ?: [];
             rsort($matches, SORT_NATURAL);
             foreach ($matches as $dir) {
@@ -688,9 +688,9 @@ final class TesseractDataHelper {
             if (!Folder::exists($to)) {
                 Folder::create($to, 0755, true);
             }
-            foreach (glob($from . '/*') ?: [] as $file) {
+            foreach (Folder::findByPattern($from, '*') as $file) {
                 $dest = $to . '/' . basename($file);
-                if (is_file($file) && !File::exists($dest)) {
+                if (File::isFile($file) && !File::exists($dest)) {
                     File::copy($file, $dest);
                 }
             }

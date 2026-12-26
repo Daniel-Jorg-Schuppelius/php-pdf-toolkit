@@ -20,7 +20,7 @@
         "php": ">=8.3 <8.7",
         "ext-gd": "*",
         "dompdf/dompdf": "^3.1",
-        "dschuppelius/php-common-toolkit": "^2.9",
+        "dschuppelius/php-common-toolkit": "^2.29",
         "setasign/fpdi": "^2.3",
         "setasign/fpdf": "^1.8",
         "tecnickcom/tcpdf": "^6.6 || ^7.0"

@@ -253,7 +253,7 @@ final class ConfinedTool {
     }
 
     private static function extension(string $path): string {
-        $extension = pathinfo($path, PATHINFO_EXTENSION);
+        $extension = File::extension($path);
 
         return $extension === '' ? '' : '.' . $extension;
     }

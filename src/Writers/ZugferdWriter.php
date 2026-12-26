@@ -15,6 +15,7 @@ namespace PDFToolkit\Writers;
 use Com\Tecnick\Pdf\Import\ImportException;
 use Com\Tecnick\Pdf\Tcpdf as TcpdfEngine;
 use CommonToolkit\Helper\FileSystem\File;
+use CommonToolkit\Helper\Platform;
 use Dompdf\{Dompdf, Options};
 use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Contracts\PDFWriterInterface;
@@ -25,6 +26,7 @@ use RuntimeException;
 use setasign\Fpdi\PdfParser\PdfParserException;
 use setasign\Fpdi\Tcpdf\Fpdi;
 use TCPDF;
+use Throwable;
 
 /**
  * PDF/A-3 Writer für ZUGFeRD/Factur-X E-Rechnungen.
@@ -167,20 +169,15 @@ final class ZugferdWriter implements PDFWriterInterface {
         // dann per rename() ersetzen. So bleibt eine bereits existierende
         // Ziel-PDF bei einem Schreibfehler unversehrt (kein truncate-in-place).
         $dir = \dirname($outputPath);
-        $tempPath = @tempnam($dir, '.zugferd_');
-        if ($tempPath === false) {
-            $this->logError('Failed to create temporary file for ZUGFeRD PDF', ['dir' => $dir]);
+        try {
+            $tempPath = File::createTemp($pdfString, '.zugferd_', directory: $dir);
+        } catch (Throwable $e) {
+            $this->logError('Failed to write ZUGFeRD PDF file: ' . $e->getMessage(), ['path' => $outputPath]);
             return false;
         }
 
-        if (@file_put_contents($tempPath, $pdfString) === false) {
-            @unlink($tempPath);
-            $this->logError('Failed to write ZUGFeRD PDF file', ['path' => $outputPath]);
-            return false;
-        }
-
-        if (!@rename($tempPath, $outputPath)) {
-            @unlink($tempPath);
+        if (!File::tryRename($tempPath, $outputPath)) {
+            File::tryDelete($tempPath);
             $this->logError('Failed to move ZUGFeRD PDF into place', ['path' => $outputPath]);
             return false;
         }
@@ -332,14 +329,13 @@ final class ZugferdWriter implements PDFWriterInterface {
         $dompdf->render();
 
         // PDF als temporäre Datei speichern
-        $tempPdf = tempnam(sys_get_temp_dir(), 'zugferd_dompdf_');
-        file_put_contents($tempPdf, $dompdf->output());
+        $tempPdf = File::createTemp((string) $dompdf->output(), 'zugferd_dompdf_', 'pdf');
 
         try {
             // Schritt 2: Mit FPDI das PDF importieren und mit TCPDF XML einbetten
             return $this->importAndEmbedXml($tempPdf, $content, $invoiceXml, $options, annotate: true);
         } finally {
-            @unlink($tempPdf);
+            File::tryDelete($tempPdf);
         }
     }
 
@@ -399,7 +395,7 @@ final class ZugferdWriter implements PDFWriterInterface {
     private function importWithEngine(string $sourcePdf, string $invoiceXml, array $options): string {
         // Die Engine liest selbst nur das ICC-Profil des PDF/A-Modus; die Quelle öffnet der Import ohne Pfadliste.
         $engineDir = dirname((string) (new \ReflectionClass(TcpdfEngine::class))->getFileName());
-        $pdf = new TcpdfEngine('mm', true, false, true, 'pdfa3b', null, ['allowedPaths' => [$engineDir, sys_get_temp_dir()]]);
+        $pdf = new TcpdfEngine('mm', true, false, true, 'pdfa3b', null, ['allowedPaths' => [$engineDir, Platform::getTempDirectory()]]);
 
         [$title, $author, $subject] = $this->metadata(null, $options);
         if ($title !== null) {

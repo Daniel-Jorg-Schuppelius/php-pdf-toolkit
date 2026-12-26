@@ -220,9 +220,9 @@ final class PDFAttachmentHelper {
         $clean = trim(str_replace(['/', '\\'], '_', $clean));
         if (strlen($clean) > self::MAX_NAME_LENGTH) {
             // Endung behalten, den Stamm zeichenweise kuerzen (Umlaute sind mehrere Bytes)
-            $extension = pathinfo($clean, PATHINFO_EXTENSION);
+            $extension = File::extension($clean);
             $suffix = $extension === '' ? '' : '.' . $extension;
-            $base = pathinfo($clean, PATHINFO_FILENAME);
+            $base = File::filename($clean, false);
             while ($base !== '' && strlen($base) + strlen($suffix) > self::MAX_NAME_LENGTH) {
                 $base = mb_substr($base, 0, mb_strlen($base) - 1);
             }

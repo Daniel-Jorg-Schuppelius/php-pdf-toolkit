@@ -1,6 +1,8 @@
 includes:
     # Prozesse startet nur CommonToolkit\Helper\Shell (Zeitgrenze, Abbruch des Prozessbaums)
     - vendor/dschuppelius/php-common-toolkit/phpstan-rules.neon
+    # Dateien, JSON, Zahlen und Prüfungen laufen über die Helfer des common-toolkit
+    - vendor/dschuppelius/php-common-toolkit/phpstan-helper-rules.neon
 
 parameters:
     level: 7

@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace PDFToolkit\Helper;
 
+use CommonToolkit\Helper\Data\NumberHelper;
 use ERRORToolkit\Traits\ErrorLog;
 use InvalidArgumentException;
 use PDFToolkit\Config\Config;
@@ -219,6 +220,6 @@ final class RasterLimit {
             return (string) (int) $dpi;
         }
 
-        return rtrim(rtrim(number_format($dpi, 2, '.', ''), '0'), '.');
+        return NumberHelper::toUSFormat($dpi, trimTrailingZeros: true);
     }
 }

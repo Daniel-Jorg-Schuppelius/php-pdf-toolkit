@@ -561,10 +561,12 @@ final class TesseractReader implements PDFReaderInterface {
             } else {
                 // Bild-Direktpfad: Tesseract liest JPG/PNG/TIFF selbst — nur eine
                 // Kopie ins Temp-Verzeichnis, weil der Deskew IN PLACE mutiert.
-                $extension = strtolower(pathinfo($pdfPath, PATHINFO_EXTENSION) ?: 'png');
+                $extension = strtolower(File::extension($pdfPath) ?: 'png');
                 $target = $tempDir . '/page-1.' . $extension;
-                if (!copy($pdfPath, $target)) {
-                    $this->logError("Failed to copy image for OCR: $pdfPath");
+                try {
+                    File::copy($pdfPath, $target);
+                } catch (Throwable $e) {
+                    $this->logError("Failed to copy image for OCR: $pdfPath: " . $e->getMessage());
                     return null;
                 }
                 $pages = [1 => $target];

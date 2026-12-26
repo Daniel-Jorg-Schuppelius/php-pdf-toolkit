@@ -87,6 +87,7 @@ final class Config extends ConfigAbstract {
      */
     public function reload(?string $configDir = null): void {
         if (!empty($configDir) && Folder::exists($configDir)) {
+            // @phpstan-ignore commonToolkit.preferHelper (Folder::findByPattern() meldet einen gesperrten Ordner als leer, hier ist er ein Fehler)
             $files = glob($configDir . '/*.json');
             if ($files === false) {
                 throw new RuntimeException("Konfigurationsverzeichnis nicht lesbar: {$configDir}");

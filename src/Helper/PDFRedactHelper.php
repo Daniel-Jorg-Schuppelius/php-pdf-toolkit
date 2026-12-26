@@ -12,7 +12,7 @@ declare(strict_types=1);
 
 namespace PDFToolkit\Helper;
 
-use CommonToolkit\Helper\Data\StringHelper;
+use CommonToolkit\Helper\Data\{JsonHelper, NumberHelper, StringHelper};
 use CommonToolkit\Helper\FileSystem\{File, Folder};
 use CommonToolkit\Helper\{Platform, Shell};
 use ERRORToolkit\Traits\ErrorLog;
@@ -338,7 +338,7 @@ final class PDFRedactHelper {
                 self::logError('Nachweis-Skript fehlgeschlagen', ['returnCode' => $returnCode, 'output' => implode("\n", $output)]);
                 return null;
             }
-            $decoded = json_decode(File::read($reportFile), true);
+            $decoded = JsonHelper::tryDecode(File::read($reportFile));
             if (!is_array($decoded) || !is_array($decoded['remnants'] ?? null)) {
                 self::logError('Nachweis-Skript ohne lesbaren Bericht');
                 return null;
@@ -402,7 +402,7 @@ final class PDFRedactHelper {
         if (!File::exists($reportFile)) {
             return $report;
         }
-        $decoded = json_decode(File::read($reportFile), true);
+        $decoded = JsonHelper::tryDecode(File::read($reportFile));
         if (!is_array($decoded)) {
             return $report;
         }
@@ -951,6 +951,6 @@ final class PDFRedactHelper {
     }
 
     private static function number(float $value): string {
-        return rtrim(rtrim(number_format($value, 3, '.', ''), '0'), '.');
+        return NumberHelper::toUSFormat($value, 3, trimTrailingZeros: true);
     }
 }
