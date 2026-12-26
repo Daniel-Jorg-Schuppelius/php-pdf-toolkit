@@ -502,6 +502,7 @@ for (var p = 0; p < pages.length; p++) {
     }
     // true = schwarze Flaeche zeichnen, 2 = Bildpixel unter der Flaeche entfernen
     pdfPage.applyRedactions(true, 2);
+    repairInlineImages(doc, doc.findPage(number - 1));
     if (textRemains(before, countLetters(number - 1, rects))) reject("Text unter der Schwaerzung laesst sich nicht entfernen (Seite " + number + "): content@page:" + number);
 }
 

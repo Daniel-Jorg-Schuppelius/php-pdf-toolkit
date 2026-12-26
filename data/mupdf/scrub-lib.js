@@ -960,6 +960,38 @@ function applyEdits(buffer, edits) {
     return result;
 }
 
+// Byte hinter "/Colors 0" ab from, oder -1
+function colorsZero(buffer, from, to) {
+    var key = "/Colors 0";
+    for (var i = from; i + key.length <= to; i++) {
+        var k = 0;
+        while (k < key.length && buffer[i + k] === key.charCodeAt(k)) k++;
+        if (k === key.length && (i + k >= to || isSpaceByte(buffer[i + k]) || isDelimiterByte(buffer[i + k]))) return i + k;
+    }
+    return -1;
+}
+
+// MuPDF bis 1.23 schreibt bei applyRedactions() jedes Inline-Bild neu. Nennt
+// dessen Vorfilter die Zahl der Farben nicht (Ghostscript laesst sie weg, wenn es
+// eine ist), steht danach "/Colors 0" da, und andere Programme zeigen das Bild
+// nicht mehr an, wo immer es auf der Seite steht.
+function repairInlineImages(doc, page) {
+    if (typeof doc.loadPage(0).getBounds === "function") return;
+    eachContentStream(doc, { list: [page] }, null, function (buffer, resources, write) {
+        if (colorsZero(buffer, 0, buffer.length) < 0) return;
+        var edits = [];
+        scanContent(buffer, function (op, start, end) {
+            if (op !== "BI") return;
+            // Das Woerterbuch endet vor den Bilddaten (ID)
+            var to = end;
+            while (to + 3 < buffer.length && !(isSpaceByte(buffer[to]) && buffer[to + 1] === 73 && buffer[to + 2] === 68 && isSpaceByte(buffer[to + 3]))) to++;
+            var at = colorsZero(buffer, end, to);
+            if (at > 0) edits.push({ start: at - 1, end: at, text: "1" });
+        });
+        if (edits.length > 0) write(applyEdits(buffer, edits));
+    });
+}
+
 // ------------------------------------------------------------ Durchlauf
 
 // Schluessel, unter denen nie Kundentext steht (Zahlenfelder, Schriftdaten,

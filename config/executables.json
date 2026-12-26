@@ -476,6 +476,7 @@
                 "-dBATCH",
                 "-dQUIET",
                 "-dAutoRotatePages=/None",
+                "-dMaxInlineImageSize=0",
                 "-dDEVICEWIDTHPOINTS=[WIDTH]",
                 "-dDEVICEHEIGHTPOINTS=[HEIGHT]",
                 "-dFIXEDMEDIA",

@@ -8,14 +8,17 @@
 //   Inhaltsstrom der Seite und der Formen, die ueber die Kante reichen,
 // - Text und Bildteile ueber die Schwaerzung von MuPDF (ohne schwarze Flaeche);
 //   Bildpixel entfernt MuPDF ab 1.19 (gemessen: 1.17 nicht).
-// Was in den Ausschnitt hineinragt, bleibt ganz: Ein Buchstabe auf der
-// Schnittkante soll nicht verschwinden.
+// Ein Buchstabe auf der Schnittkante soll nicht verschwinden, er bleibt ganz;
+// Bilder enden an der Kante.
 //
-// Danach zeichnet MuPDF die Seite auf ein zaehlendes Geraet (pageMarks). Fehlt
+// Danach zeichnet MuPDF die Seite auf ein zaehlendes Geraet (pageMarks) und jedes
+// Bild, das ueber die Kante reicht, auf ein kleines Raster (imageLook). Fehlt
 // innen etwas oder sieht es anders aus, gilt die unveraenderte Seite (1.21
-// verschiebt beim Schwaerzen manchen Text, 1.19 verliert selten eine Farbe);
-// steht aussen noch etwas, sagt der Rueckgabewert es. Bilder, die ueber die
-// Kante reichen, werden neu gepackt: Ein JPEG-Scan wird dadurch groesser.
+// verschiebt beim Schwaerzen manchen Text, 1.19 verliert selten eine Farbe, 1.25
+// zerstoert Strichbilder im Inhaltsstrom); steht aussen noch etwas, sagt der
+// Rueckgabewert es. So faellt auch auf, was die Schwaerzung gar nicht anfasst:
+// Bilder in Fuellmustern und in Masken des Grafikzustands. Bilder, die ueber die
+// Kante reichen, werden neu gepackt: Ein JPEG-Scan wird dadurch meist groesser.
 
 // Breite der Kante in Punkten nach jeder Seite: Was nur sie beruehrt (eine
 // Tabellenlinie auf dem Schnitt), zaehlt weder innen noch aussen
@@ -31,6 +34,9 @@ var CUT_EXTRA = 12;
 // sie sind (die Zeitgrenze des Aufrufs liegt bei mindestens 180 s)
 var CUT_BUDGET = 90000;
 var cutStarted = Date.now();
+
+// Raster fuer ein Bild ueber der Kante: Punkte an der laengeren Seite
+var CUT_LOOK = 240;
 
 // Hat cutPage() auf einer Seite etwas ausserhalb gefunden?
 var cutFound = false;
@@ -66,17 +72,74 @@ function isOutside(bounds, view) {
     return isBeyond(bounds, view, CUT_SLACK);
 }
 
+// Reicht der Rahmen nirgends ueber die Kante?
+function isWithin(bounds, view) {
+    return bounds[0] >= view[0] - CUT_SLACK && bounds[1] >= view[1] - CUT_SLACK && bounds[2] <= view[2] + CUT_SLACK && bounds[3] <= view[3] + CUT_SLACK;
+}
+
+// Zeichnet ein Bild allein auf ein kleines Raster aus Graustufen:
+//   inside - die Punkte im Ausschnitt
+//   hidden - ausserhalb steht mehr als eine Farbe; null, wenn das Bild so knapp
+//            uebersteht, dass dort kein ganzer Punkt liegt
+function imageLook(draw, ctm, bounds, view) {
+    var width = bounds[2] - bounds[0], height = bounds[3] - bounds[1];
+    var scale = CUT_LOOK / Math.max(width, height);
+    var columns = Math.max(1, Math.ceil(width * scale)), rows = Math.max(1, Math.ceil(height * scale));
+    var gray = typeof DeviceGray === "undefined" ? ColorSpace.DeviceGray : DeviceGray;
+    var raster = new Pixmap(gray, [0, 0, columns, rows], false);
+    raster.clear(255);
+    var device = new DrawDevice([scale, 0, 0, scale, -bounds[0] * scale, -bounds[1] * scale], raster);
+    draw(device, gray);
+    if (typeof device.close === "function") device.close();
+    var edge = [(view[0] - bounds[0]) * scale, (view[1] - bounds[1]) * scale, (view[2] - bounds[0]) * scale, (view[3] - bounds[1]) * scale];
+    var det = ctm[0] * ctm[3] - ctm[1] * ctm[2];
+    var straight = (ctm[1] === 0 && ctm[2] === 0) || (ctm[0] === 0 && ctm[3] === 0);
+    var inside = [], low = Infinity, high = -Infinity;
+    for (var y = 0; y < rows; y++) for (var x = 0; x < columns; x++) {
+        if (!straight) {
+            // Schraeg liegende Bilder fuellen ihren Rahmen nicht aus
+            var px = (x + 0.5) / scale + bounds[0] - ctm[4], py = (y + 0.5) / scale + bounds[1] - ctm[5];
+            var u = (ctm[3] * px - ctm[2] * py) / det, v = (ctm[0] * py - ctm[1] * px) / det;
+            if (!(u > 0.02 && u < 0.98 && v > 0.02 && v < 0.98)) continue;
+        }
+        if (x >= edge[0] + 1 && y >= edge[1] + 1 && x + 2 <= edge[2] && y + 2 <= edge[3]) inside.push(raster.getSample(x, y, 0));
+        else if (x + 2 <= edge[0] || y + 2 <= edge[1] || x >= edge[2] + 1 || y >= edge[3] + 1) {
+            var tone = raster.getSample(x, y, 0);
+            if (tone < low) low = tone;
+            if (tone > high) high = tone;
+        }
+    }
+    return { inside: inside, hidden: high < low ? null : high - low > 2 };
+}
+
+// Sehen die Bilder ueber der Kante innen noch gleich aus?
+function sameLooks(before, after) {
+    if (before.length !== after.length) return false;
+    for (var i = 0; i < before.length; i++) {
+        var a = before[i].inside, b = after[i].inside;
+        if (a.length !== b.length) return false;
+        var sum = 0, far = 0;
+        for (var p = 0; p < a.length; p++) {
+            var difference = Math.abs(a[p] - b[p]);
+            sum += difference;
+            if (difference > 48) far++;
+        }
+        if (sum > 3 * a.length || far > 0.005 * a.length) return false;
+    }
+    return true;
+}
+
 // Was der Inhalt der Seite zeichnet, getrennt nach innen und aussen:
 //   { inside, outside }  - Zahl der Zeichen, Linien und Flaechen, Bilder
 //   place, tone          - Summe ihrer Lagen bzw. Farben und Strichstaerken innen:
 //                          Verschiebt oder verfaerbt sich etwas, aendern sie sich
-//   edgeImages           - Bilder, die ueber die Kante reichen
+//   looks                - Bilder, die ueber die Kante reichen (imageLook)
 //   grow                 - wie weit Buchstaben ueber die Kante ragen (Anzeige: links, oben, rechts, unten)
 // Koordinaten der Anzeige: sichtbare Seite, y nach unten.
 function pageMarks(doc, index) {
     var page = doc.loadPage(index);
     var view = typeof page.getBounds === "function" ? page.getBounds() : page.bound();
-    var marks = { view: view, inside: 0, outside: 0, place: 0, tone: 0, edgeImages: 0, grow: [0, 0, 0, 0] };
+    var marks = { view: view, inside: 0, outside: 0, place: 0, tone: 0, looks: [], grow: [0, 0, 0, 0] };
 
     // paint = [Farbwerte, Deckkraft, Strich]
     function toneOf(paint) {
@@ -129,10 +192,12 @@ function pageMarks(doc, index) {
         });
         count(bounds, paint);
     }
-    function image(ctm) {
+    function image(ctm, draw) {
         var bounds = rectBounds([0, 0, 1, 1], ctm);
-        if (!count(bounds)) return;
-        if (bounds[0] < view[0] - CUT_SLACK || bounds[1] < view[1] - CUT_SLACK || bounds[2] > view[2] + CUT_SLACK || bounds[3] > view[3] + CUT_SLACK) marks.edgeImages++;
+        if (count(bounds) && !isWithin(bounds, view)) marks.looks.push(imageLook(draw, ctm, bounds, view));
+    }
+    function stencil(object, ctm) {
+        image(ctm, function (device, gray) { device.fillImageMask(object, ctm, gray, [0], 1); });
     }
     var device = {
         fillText: function (object, ctm, space, color, alpha) { text(object, ctm, [color, alpha]); },
@@ -142,9 +207,9 @@ function pageMarks(doc, index) {
         ignoreText: function (object, ctm) { text(object, ctm); },
         fillPath: function (object, evenOdd, ctm, space, color, alpha) { path(object, ctm, [color, alpha]); },
         strokePath: function (object, stroke, ctm, space, color, alpha) { path(object, ctm, [color, alpha, stroke]); },
-        fillImage: function (object, ctm) { image(ctm); },
-        fillImageMask: function (object, ctm) { image(ctm); },
-        clipImageMask: function (object, ctm) { image(ctm); }
+        fillImage: function (object, ctm) { image(ctm, function (device) { device.fillImage(object, ctm, 1); }); },
+        fillImageMask: stencil,
+        clipImageMask: stencil
     };
     // Nur der Seiteninhalt: Anmerkungen liegen daneben, cutPage() aendert sie nicht
     if (typeof page.runPageContents === "function") page.runPageContents(device, [1, 0, 0, 1, 0, 0]);
@@ -213,11 +278,67 @@ function withForms(doc, resources, forms) {
     return copy;
 }
 
+// Ein Bild ohne seine Masken, das bei place gezeichnet wird, ohne die Pixel
+// ausserhalb von view. Geschnitten wird es allein auf einer Seite in einem eigenen
+// Dokument; null, wenn MuPDF es dort nicht anfasst.
+function cutPixels(target, source, place, view) {
+    var helper = new PDFDocument();
+    var image = helper.graftObject(source);
+    var masks = ["SMask", "Mask"];
+    for (var m = 0; m < masks.length; m++) if (hasKey(image, masks[m])) image.delete(masks[m]);
+    var before = objectKey(image);
+    var group = helper.newDictionary();
+    group.put("Im", image);
+    var resources = helper.newDictionary();
+    resources.put("XObject", group);
+    var numbers = [];
+    for (var i = 0; i < 6; i++) numbers.push(decimal(place[i]));
+    helper.insertPage(-1, helper.addPage(view, 0, resources, "0 g q " + numbers.join(" ") + " cm /Im Do Q"));
+    var page = helper.findPage(0);
+    redactAround(helper, 0, page, [0, 0, view[2] - view[0], view[3] - view[1]], [0, 0, 0, 0], 2, 1, 0);
+    var cut = null;
+    var left = page.get("Resources");
+    if (!isMissing(left)) eachEntry(left, function (kind, entries) {
+        if (kind === "XObject") eachEntry(entries, function (name, value) { cut = value; });
+    });
+    return cut === null || objectKey(cut) === before ? null : target.graftObject(cut);
+}
+
+// Ein Bild samt Masken, das ueber die Kante reicht, als Kopie, die dort endet;
+// null, wenn es sich so nicht schneiden laesst
+function cutImage(job, image, place) {
+    var key = objectKey(image) + ":" + place.join(",");
+    if (job.cuts[key] !== undefined) return job.cuts[key];
+    job.cuts[key] = null;
+    var softMask = image.get("SMask"), mask = image.get("Mask");
+    // Eine Farbe als Maske (Mask als Liste) und eine Maske im JPEG-2000-Strom
+    // gingen beim Neupacken verloren
+    if (hasKey(image, "SMaskInData") || (!isMissing(mask) && !mask.isStream())) return null;
+    var copy = cutPixels(job.doc, image, place, job.view);
+    if (copy === null) return null;
+    var part;
+    if (!isMissing(softMask)) {
+        part = cutPixels(job.doc, softMask, place, job.view);
+        if (part === null) return null;
+        if (hasKey(softMask, "Matte")) part.put("Matte", softMask.get("Matte"));
+        copy.put("SMask", part);
+    } else if (!isMissing(mask)) {
+        part = cutPixels(job.doc, mask, place, job.view);
+        if (part === null) return null;
+        copy.put("Mask", part);
+    }
+    var kept = ["Interpolate", "Intent", "OC"];
+    for (var k = 0; k < kept.length; k++) if (hasKey(image, kept[k])) copy.put(kept[k], image.get(kept[k]));
+    job.cuts[key] = copy;
+    return copy;
+}
+
 // Nimmt aus einem Inhaltsstrom, was ganz ausserhalb von job.view (Nutzerraum)
 // liegt: Formen, mit job.paths auch Linien und Flaechen; dazu Auszeichnungen, in
 // denen nichts mehr steht. Formen, die ueber die Kante reichen, werden ebenso
-// durchgesehen und durch eine Kopie ersetzt.
-//   job = { doc, view, paths, unsure }; unsure = eine Form blieb, wie sie ist
+// durchgesehen und durch eine Kopie ersetzt, mit job.images auch Bilder.
+//   job = { doc, view, paths, images, cuts, unsure }; unsure = eine Form blieb, wie
+//   sie ist; cuts = schon geschnittene Bilder
 // Liefert { buffer, resources } oder null, wenn alles bleibt.
 function trimContent(job, buffer, resources, ctm, width, depth) {
     var edits = [];
@@ -272,9 +393,9 @@ function trimContent(job, buffer, resources, ctm, width, depth) {
             edits.push({ start: start, end: end, text: " " });
             return;
         }
-        if (!isForm || (frame[0] >= job.view[0] && frame[1] >= job.view[1] && frame[2] <= job.view[2] && frame[3] <= job.view[3])) return;
+        if (isForm ? frame[0] >= job.view[0] && frame[1] >= job.view[1] && frame[2] <= job.view[2] && frame[3] <= job.view[3] : !job.images || isWithin(frame, job.view)) return;
         if (depth >= CUT_FORM_DEPTH) { job.unsure = true; return; }
-        var copy = trimForm(form, place);
+        var copy = isForm ? trimForm(form, place) : cutImage(job, form, place);
         if (copy === null) return;
         var fresh = "Cut" + depth + "x" + added;
         while (xobjects[fresh] !== undefined) fresh += "x";
@@ -361,8 +482,8 @@ function emptyMarkEdits(buffer) {
     return edits.length === 0 ? null : edits;
 }
 
-// MuPDF loescht Bildpixel unter einer Schwaerzung erst ab 1.19; die Methode
-// process() der Seite kam mit derselben Version
+// MuPDF loescht Bildpixel unter einer Schwaerzung verlaesslich erst ab 1.19; die
+// Methode process() der Seite kam mit derselben Version
 function erasesPixels(page) {
     return typeof page.process === "function";
 }
@@ -392,17 +513,24 @@ function redactAround(doc, index, page, view, keep, images, lines, text) {
     if (hasKey(page, "Annots") && page.get("Annots").length === 0) page.delete("Annots");
 }
 
+// Seit 1.24 lassen sich Text, Bilder und Linien einzeln schwaerzen
+function separatesKinds(page) {
+    return typeof page.getBounds === "function";
+}
+
 // Bilder: 2 = Pixel entfernen, 0 = lassen; Linien (ab 1.24): 1 = entfernen,
 // was ganz unter der Flaeche liegt; Text (ab 1.24): 0 = entfernen, 1 = lassen.
-// Seit 1.24 lassen sich Bilder und Linien genau an der Kante schneiden, Text
-// braucht Abstand (grow); vorher geht nur beides zusammen.
+// Bilder und Linien enden genau an der Kante, Text braucht Abstand (grow). Vor
+// 1.24 geht nur beides zusammen, und 1.19 verliert dabei die Maske eines Bildes:
+// Dort schneidet trimContent() die Bilder einzeln (cutImage). In 1.17 heisst der
+// Wert nur "Bilder lassen": Mit 0 wuerde es sie entfernen und stuerzt bei
+// Strichbildern ab.
 function redactOutside(doc, index, page, marks, extra) {
     var keep = [];
     for (var i = 0; i < 4; i++) keep.push(marks.grow[i] + extra);
-    if (typeof doc.loadPage(index).getBounds === "function") {
-        redactAround(doc, index, page, marks.view, [0, 0, 0, 0], 2, 1, 1);
-        redactAround(doc, index, page, marks.view, keep, 0, 0, 0);
-    } else redactAround(doc, index, page, marks.view, keep, 2, 1, 0);
+    var loaded = doc.loadPage(index);
+    if (separatesKinds(loaded)) redactAround(doc, index, page, marks.view, [0, 0, 0, 0], 2, 1, 1);
+    redactAround(doc, index, page, marks.view, keep, erasesPixels(loaded) ? 0 : 2, 0, 0);
 }
 
 // Ungenutzte Ressourcen entfernen; false = nicht lesbar
@@ -426,7 +554,7 @@ function cutPage(doc, index) {
     } catch (e) {
         return false;
     }
-    if (before.outside === 0 && before.edgeImages === 0) return true;
+    if (before.outside === 0 && before.looks.length === 0) return true;
     cutFound = true;
 
     var content = pageContent(page);
@@ -451,10 +579,12 @@ function cutPage(doc, index) {
             // Ein eigener Strom: Andere Seiten koennen denselben benutzen
             write(content.buffer);
             redactOutside(doc, index, page, before, extra);
+            repairInlineImages(doc, page);
             after = pageMarks(doc, index);
             // Linien und Flaechen kennt die Schwaerzung vor 1.24 nicht, Formen und leere
             // Auszeichnungen laesst sie immer stehen
-            var job = { doc: doc, view: visibleBox(page), paths: after.outside > 0, unsure: false };
+            var loaded = doc.loadPage(index);
+            var job = { doc: doc, view: visibleBox(page), paths: after.outside > 0, images: erasesPixels(loaded) && !separatesKinds(loaded), cuts: {}, unsure: false };
             var trimmed = trimContent(job, pageContent(page).buffer, lookup(page, "Resources") || oldResources, [1, 0, 0, 1, 0, 0], 1, 0);
             if (trimmed !== null) {
                 write(trimmed.buffer);
@@ -467,8 +597,10 @@ function cutPage(doc, index) {
             return restore();
         }
         if (after.inside === before.inside && Math.abs(after.place - before.place) <= 0.5 + 0.05 * before.inside
-            && Math.abs(after.tone - before.tone) <= 0.05 + 0.002 * before.inside) {
-            return after.outside === 0 && !unsure && (before.edgeImages === 0 || erasesPixels(doc.loadPage(index)));
+            && Math.abs(after.tone - before.tone) <= 0.05 + 0.002 * before.inside && sameLooks(before.looks, after.looks)) {
+            if (after.outside > 0 || unsure) return false;
+            if (before.looks.length === 0) return true;
+            return erasesPixels(doc.loadPage(index)) && !after.looks.some(function (look) { return look.hidden; });
         }
         restore();
     }

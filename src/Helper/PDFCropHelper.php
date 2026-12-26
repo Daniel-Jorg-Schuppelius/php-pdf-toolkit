@@ -35,7 +35,8 @@ final class PDFCropHelper {
      *
      * Abgeschnittener Text ist danach weg, ein Bild bleibt ganz in der Datei
      * (auch der abgeschnittene Teil eines Scans). Wer das Ergebnis weitergibt,
-     * ruft danach {@see removeHiddenContent()} auf.
+     * ruft danach {@see removeHiddenContent()} auf, und zwar vor dem Skalieren
+     * ({@see resizeToFit()}): Danach endet die Seite nicht mehr an der Kante.
      *
      * @param string $inputPath Pfad zur Quell-PDF
      * @param string $outputPath Pfad zur Ziel-PDF
@@ -696,8 +697,11 @@ final class PDFCropHelper {
      * Hälften) nimmt abgeschnittenen Text heraus, lässt ein Bild aber ganz in
      * der Datei: Bei einem Scan steht die andere Hälfte weiter darin.
      *
-     * Bilder an der Schnittkante werden neu gepackt; aus einem JPEG wird ein
-     * verlustfreies, größeres Bild. Was in den Ausschnitt hineinragt, bleibt.
+     * Bilder enden danach an der Schnittkante. Sie werden dafür neu gepackt;
+     * aus einem JPEG wird ein verlustfreies, meist größeres Bild. Buchstaben,
+     * die in den Ausschnitt hineinragen, bleiben ganz. Bilder, die sich so nicht
+     * schneiden lassen (in Füllmustern, schräg liegende, mit einer Farbe als
+     * Maske), bleiben und stehen im Hinweis.
      *
      * @param list<PdfToolNote>|null $notes {@see PdfToolNote::CutContentRemains}, wenn etwas stehen blieb
      * @param-out list<PdfToolNote> $notes

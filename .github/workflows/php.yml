@@ -153,6 +153,7 @@ jobs:
           PATH="$PWD/.mupdf-alt/bin-$version:$PATH" vendor/bin/phpunit \
             tests/Helper/PDFCropHelperGridTest.php \
             tests/Helper/PDFCropRemovalTest.php \
+            tests/Helper/PDFCropImagesTest.php \
             tests/Helper/ImagePagesTest.php \
             tests/Helper/PDFPageHelperTest.php \
             tests/Helper/PDFPageRemovalTest.php \
