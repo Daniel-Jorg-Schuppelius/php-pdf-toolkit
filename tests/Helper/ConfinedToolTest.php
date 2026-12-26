@@ -54,6 +54,8 @@ final class ConfinedToolTest extends BaseTestCase {
         copy(self::SAMPLE_PDF, $input);
         $output = $this->outsideDir . '/beleg_oben.pdf';
 
+        // Reste abgebrochener Laeufe anderer Prozesse gehoeren nicht zu diesem Aufruf
+        $before = glob(sys_get_temp_dir() . '/pdftoolkit_confined_*') ?: [];
         $previous = getenv('TMPDIR');
         putenv('TMPDIR=/nicht/vorhanden');
         try {
@@ -64,7 +66,7 @@ final class ConfinedToolTest extends BaseTestCase {
 
         $this->assertTrue($ok, 'Ghostscript muss sein TMPDIR im eigenen Aufrufverzeichnis bekommen');
         $this->assertFileExists($output);
-        $this->assertSame([], glob(sys_get_temp_dir() . '/pdftoolkit_confined_*') ?: [], 'Aufrufverzeichnis bleibt nicht liegen');
+        $this->assertSame([], array_diff(glob(sys_get_temp_dir() . '/pdftoolkit_confined_*') ?: [], $before), 'Aufrufverzeichnis bleibt nicht liegen');
     }
 
     public function test_eingabe_ausserhalb_wird_kopiert_und_ausgabe_an_ihr_ziel_verschoben(): void {

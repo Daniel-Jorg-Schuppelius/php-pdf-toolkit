@@ -67,9 +67,6 @@ class TesseractReaderTest extends BaseTestCase {
             $this->markTestSkipped('GD not available');
         }
 
-        // Der GD-Bitmap-Font setzt "71" so eng, dass Tesseract 5.5 daraus
-        // "4/711" liest - geprueft wird der Bildweg, nicht die Lesbarkeit
-        // dieses Fonts, deshalb eine Ziffernfolge ohne diese Paarung.
         $imagePath = $this->createTextImage('RECHNUNG 2026');
         try {
             $text = $this->reader->extractTextFromImage($imagePath, ['qualityCheck' => false]);
@@ -139,11 +136,12 @@ class TesseractReaderTest extends BaseTestCase {
         imagefilledrectangle($image, 0, 0, 899, 219, $white);
 
         if ($text !== '') {
-            // Built-in-Font 5 ist klein — hochskalieren, damit die OCR sicher trifft.
-            $small = imagecreatetruecolor(300, 40);
-            imagefilledrectangle($small, 0, 0, 299, 39, $white);
-            imagestring($small, 5, 10, 10, $text, $black);
-            imagecopyresized($image, $small, 30, 40, 0, 0, 840, 120, 300, 40);
+            // Built-in-Font 5 ist klein: gleichmaessig und geglaettet vergroessern. Mit
+            // harten, verzerrten Kanten liest Tesseract 5.5 aus "2026" eine "70276".
+            $small = imagecreatetruecolor(225, 55);
+            imagefilledrectangle($small, 0, 0, 224, 54, $white);
+            imagestring($small, 5, 10, 20, $text, $black);
+            imagecopyresampled($image, $small, 0, 0, 0, 0, 900, 220, 225, 55);
         }
 
         $path = sys_get_temp_dir() . '/tesseract_reader_test_' . uniqid() . '.png';
