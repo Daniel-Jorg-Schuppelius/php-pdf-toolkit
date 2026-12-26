@@ -178,6 +178,27 @@ final class PDFCropImagesTest extends BaseTestCase {
         }
     }
 
+    /** Ghostscript macht beim Skalieren aus verlustfreien Bildern JPEGs, wenn es darf */
+    public function test_resizing_can_keep_images_lossless(): void {
+        // Verläufe mit Rauschen wie in einem Foto: Nur dafür wählt Ghostscript JPEG
+        mt_srand(1);
+        $photo = '';
+        for ($i = 0; $i < 300 * 400; $i++) {
+            $photo .= chr((int) (128 + 60 * sin($i % 300 / 40) + 50 * cos(intdiv($i, 300) / 30) + mt_rand(-6, 6)));
+        }
+        $source = PagesProbe::write($this->dir . '/foto.pdf', $this->document(self::FULL_PAGE, [
+            5 => PagesProbe::stream('/Type /XObject /Subtype /Image /Width 300 /Height 400 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode', (string) gzcompress($photo)),
+        ]));
+        $output = $this->dir . '/etikett.pdf';
+        foreach (['jpeg' => false, 'image' => true] as $encoding => $lossless) {
+            $this->assertTrue(PDFCropHelper::resizeToFitCentered($source, $output, 300.0, 200.0, $lossless));
+            $this->assertSame($encoding, $this->encoding($output));
+        }
+        // Ein JPEG bleibt so oder so dasselbe
+        $this->assertTrue(PDFCropHelper::resizeToFitCentered($this->page('JPEG'), $output, 300.0, 200.0, true));
+        $this->assertSame('jpeg', $this->encoding($output));
+    }
+
     // ------------------------------------------------------------------ Probedateien
 
     /** Seite, von der nur die obere Hälfte sichtbar ist */
@@ -288,6 +309,13 @@ final class PDFCropImagesTest extends BaseTestCase {
     /** Bildpixel löscht MuPDF erst ab 1.19 */
     private function erasesPixels(): bool {
         return version_compare((string) PDFRedactHelper::mutoolVersion(), '1.19', '>=');
+    }
+
+    /** Verfahren, mit dem das erste Bild gepackt ist (Spalte enc von pdfimages) */
+    private function encoding(string $pdf): ?string {
+        $list = (string) shell_exec('pdfimages -list ' . escapeshellarg($pdf) . ' 2>/dev/null');
+
+        return preg_match('/^\s*1\s+0\s+\w+\s+\d+\s+\d+\s+\w+\s+\d\s+\d+\s+(\w+)/m', $list, $match) === 1 ? $match[1] : null;
     }
 
     /** Zeilen aller entpackten Bilder (auch der Masken), die das Streifenmuster tragen */

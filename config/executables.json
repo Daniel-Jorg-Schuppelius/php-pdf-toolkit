@@ -738,6 +738,7 @@
                 "-dPDFFitPage",
                 "-dAutoRotatePages=/None",
                 "-dCompatibilityLevel=1.4",
+                "[IMAGE-FILTERS]",
                 "-sOutputFile=[OUTPUT]",
                 "-f",
                 "[INPUT]"

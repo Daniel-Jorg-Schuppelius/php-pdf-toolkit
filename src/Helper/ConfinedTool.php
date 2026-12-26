@@ -50,7 +50,7 @@ final class ConfinedTool {
     private const DIRECTORY_PREFIX = 'pdftoolkit_confined_';
 
     /**
-     * @param array<string, string> $replacements Platzhalter fuer den Aufruf
+     * @param array<string, string|list<string>> $replacements Platzhalter fuer den Aufruf
      * @param array<string, string> $moves Ausgabe im Aufrufverzeichnis => Ziel
      */
     private function __construct(
@@ -62,7 +62,7 @@ final class ConfinedTool {
     /**
      * Baut das Kommando aus executables.json und fuehrt es aus.
      *
-     * @param array<string, string> $replacements Platzhalter wie bei Config::buildCommand()
+     * @param array<string, string|list<string>> $replacements Platzhalter wie bei Config::buildCommand()
      * @param list<string> $output Ausgabe des Kommandos
      * @param list<string> $inputs Platzhalter, deren Pfade das Werkzeug liest
      * @param list<string> $outputs Platzhalter, deren Pfade das Werkzeug schreibt
@@ -118,7 +118,7 @@ final class ConfinedTool {
      * Legt das Aufrufverzeichnis an und setzt Eingaben und Ausgaben um.
      * Ohne beschreibbare Wurzel laeuft der Aufruf wie bisher.
      *
-     * @param array<string, string> $replacements
+     * @param array<string, string|list<string>> $replacements
      * @param list<string> $inputs
      * @param list<string> $outputs
      */
@@ -143,7 +143,7 @@ final class ConfinedTool {
         try {
             foreach ($inputs as $index => $placeholder) {
                 $path = $replacements[$placeholder] ?? '';
-                if ($path === '' || !File::exists($path) || self::isInside(File::getRealPath($path))) {
+                if (!is_string($path) || $path === '' || !File::exists($path) || self::isInside(File::getRealPath($path))) {
                     continue;
                 }
                 $copy = $directory . '/in' . $index . self::extension($path);
@@ -153,7 +153,7 @@ final class ConfinedTool {
 
             foreach ($outputs as $index => $placeholder) {
                 $path = $replacements[$placeholder] ?? '';
-                if ($path === '' || self::isInside(Folder::getRealPath(dirname($path)))) {
+                if (!is_string($path) || $path === '' || self::isInside(Folder::getRealPath(dirname($path)))) {
                     continue;
                 }
                 $local = $directory . '/out' . $index . self::extension($path);
@@ -189,7 +189,7 @@ final class ConfinedTool {
     }
 
     /**
-     * @return array<string, string> Platzhalter fuer den Aufruf
+     * @return array<string, string|list<string>> Platzhalter fuer den Aufruf
      */
     public function replacements(): array {
         return $this->replacements;

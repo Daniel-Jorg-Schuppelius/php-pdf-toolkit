@@ -26,6 +26,14 @@ use PDFToolkit\Enums\PdfToolNote;
 final class PDFCropHelper {
     use ErrorLog;
 
+    /** Ghostscript-Schalter: Bilder verlustfrei packen statt als JPEG */
+    private const LOSSLESS_IMAGES = [
+        '-dAutoFilterColorImages=false',
+        '-dAutoFilterGrayImages=false',
+        '-dColorImageFilter=/FlateEncode',
+        '-dGrayImageFilter=/FlateEncode',
+    ];
+
     /**
      * Schneidet eine PDF-Seite auf einen definierten Bereich zu.
      *
@@ -382,9 +390,12 @@ final class PDFCropHelper {
      * @param string $outputPath Pfad zur Ziel-PDF
      * @param float $widthPt Zielbreite in PDF-Punkten
      * @param float $heightPt Zielhöhe in PDF-Punkten
+     * @param bool $lossless Bilder ohne Verlust packen. Ghostscript macht sonst
+     *                       aus verlustfreien Bildern JPEGs; JPEGs reicht es so
+     *                       oder so unverändert durch.
      * @return bool true bei Erfolg
      */
-    public static function resizeToFit(string $inputPath, string $outputPath, float $widthPt, float $heightPt): bool {
+    public static function resizeToFit(string $inputPath, string $outputPath, float $widthPt, float $heightPt, bool $lossless = false): bool {
         if (!PDFHelper::isValidPdf($inputPath)) {
             self::logError('Ungültige PDF-Datei', ['path' => $inputPath]);
             return false;
@@ -401,6 +412,7 @@ final class PDFCropHelper {
         $ok = ConfinedTool::execute('gs-resize', [
             '[WIDTH]' => number_format($widthPt, 2, '.', ''),
             '[HEIGHT]' => number_format($heightPt, 2, '.', ''),
+            '[IMAGE-FILTERS]' => $lossless ? self::LOSSLESS_IMAGES : '',
             '[OUTPUT]' => $outputPath,
             '[INPUT]' => $inputPath,
         ], $output, $returnCode, ToolTimeout::forSize($inputPath));
@@ -449,9 +461,10 @@ final class PDFCropHelper {
      * @param string $outputPath Pfad zur Ziel-PDF
      * @param float $widthPt Zielbreite in PDF-Punkten
      * @param float $heightPt Zielhöhe in PDF-Punkten
+     * @param bool $lossless Bilder ohne Verlust packen, siehe {@see resizeToFit()}
      * @return bool true bei Erfolg
      */
-    public static function resizeToFitCentered(string $inputPath, string $outputPath, float $widthPt, float $heightPt): bool {
+    public static function resizeToFitCentered(string $inputPath, string $outputPath, float $widthPt, float $heightPt, bool $lossless = false): bool {
         if (!PDFHelper::isValidPdf($inputPath)) {
             self::logError('Ungültige PDF-Datei', ['path' => $inputPath]);
             return false;
@@ -478,7 +491,7 @@ final class PDFCropHelper {
         }
 
         try {
-            if (!self::resizeToFit($inputPath, $outputPath, $widthPt, $heightPt)) {
+            if (!self::resizeToFit($inputPath, $outputPath, $widthPt, $heightPt, $lossless)) {
                 return false;
             }
 
