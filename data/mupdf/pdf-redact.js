@@ -55,7 +55,9 @@
 // im Seiteninhalt ausserhalb der Rechtecke, unbekannter Strom), lehnt das
 // Skript ab - es entsteht keine Ausgabe.
 //
-// Ebenso, wenn unter einem Rechteck Text stehen bleibt (auch ohne Begriff).
+// Ebenso, wenn unter einem Rechteck Text stehen bleibt (auch ohne Begriff) oder
+// ein Bild in einem Fuellmuster liegt: MuPDF schwaerzt Muster nicht
+// (redact-lib.js). Schraffuren aus winzigen Bildern zaehlen nicht.
 //
 // Gespeichert wird als neue Datei ohne Nachtrag, unbenutzte Objekte fallen
 // weg. Bilder: nur die Pixel unter dem Rechteck werden geschwaerzt (Methode 2),
@@ -71,6 +73,9 @@
 var SCRIPT = "pdf-redact";
 load(scriptArgs[0]);
 load(scriptArgs[0].replace(/lib\.js$/, "scrub-lib.js"));
+load(scriptArgs[0].replace(/lib\.js$/, "tree-lib.js"));
+load(scriptArgs[0].replace(/lib\.js$/, "cut-lib.js"));
+load(scriptArgs[0].replace(/lib\.js$/, "redact-lib.js"));
 
 if (args.length < 3) fail("zu wenige Argumente");
 
@@ -485,6 +490,9 @@ function textRemains(before, after) {
     }
     return false;
 }
+
+var patterned = pagesWithPatternImages(doc, input, perPage);
+if (patterned.length > 0) reject("ein Bild in einem Fuellmuster unter der Schwaerzung laesst sich nicht entfernen: " + patterned.map(function (number) { return "pattern-image@page:" + number; }).join(", "));
 
 var pages = Object.keys(perPage);
 for (var p = 0; p < pages.length; p++) {

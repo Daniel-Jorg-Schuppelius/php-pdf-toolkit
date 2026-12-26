@@ -144,6 +144,11 @@ final class PDFRedactHelper {
      * kennt das Werkzeug nicht. Selbst bestimmte Rechtecke muss der Aufrufer
      * am Ergebnis prüfen.
      *
+     * Ein Bild in einem Füllmuster schwärzt MuPDF nicht. Liegt eines unter einem
+     * Rechteck, entsteht keine Datei; $report['rejected'] endet dann auf die Orte
+     * ("pattern-image@page:2"). Schraffuren aus winzigen, vielfach wiederholten
+     * Bildern zählen nicht.
+     *
      * Mit $terms wird der Begriff zusätzlich aus dem ganzen Dokument entfernt
      * (data/mupdf/pdf-redact.js): Info- und XMP-Metadaten, Anmerkungen und
      * Formularfelder mit Treffer, Link-Ziele, benannte Ziele, Lesezeichen,

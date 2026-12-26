@@ -80,6 +80,12 @@ function isWithin(bounds, view) {
     return bounds[0] >= view[0] - CUT_SLACK && bounds[1] >= view[1] - CUT_SLACK && bounds[2] <= view[2] + CUT_SLACK && bounds[3] <= view[3] + CUT_SLACK;
 }
 
+// Strichstaerke; 1.27 gibt sie nur noch ueber eine Methode heraus
+function strokeWidth(stroke) {
+    if (typeof stroke.getLineWidth === "function") return stroke.getLineWidth();
+    return stroke.lineWidth || stroke.linewidth || 0;
+}
+
 // Zeichnet ein Bild allein auf ein kleines Raster aus Graustufen:
 //   inside - die Punkte im Ausschnitt
 //   hidden - ausserhalb steht mehr als eine Farbe; null, wenn das Bild so knapp
@@ -151,7 +157,7 @@ function pageMarks(doc, index) {
         var sum = typeof paint[1] === "number" ? paint[1] : 0;
         for (var i = 0; paint[0] && i < paint[0].length; i++) sum += (i + 1) * paint[0][i];
         var stroke = paint[2];
-        if (stroke) sum += stroke.lineWidth || stroke.linewidth || 0;
+        if (stroke) sum += strokeWidth(stroke);
         return sum;
     }
     function count(bounds, paint) {

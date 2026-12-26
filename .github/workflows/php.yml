@@ -171,7 +171,8 @@ jobs:
             tests/Helper/PDFSanitizeDocumentTest.php \
             tests/Helper/PDFRedactHelperTest.php \
             tests/Helper/PDFRedactSpellingTest.php \
-            tests/Helper/PDFRedactLineBreakTest.php
+            tests/Helper/PDFRedactLineBreakTest.php \
+            tests/Helper/PDFRedactImagesTest.php
         done
 
   # Geheimnis-Suche: gitleaks prueft die Commits, die ein Push bzw. Pull Request
