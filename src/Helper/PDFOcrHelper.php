@@ -45,6 +45,11 @@ use PDFToolkit\Readers\TesseractReader;
  * übernimmt ocrmypdf sie ohne Text und endet trotzdem mit 0. Nur die
  * Textausgabe nennt die Seite; deshalb läuft jeder Aufruf mit Sidecar, und
  * makeSearchable() meldet die Nummern über $skippedPages.
+ *
+ * Das Begradigen dreht auch eine gerade Seite, wenn Tesseract ihren Winkel
+ * falsch misst, und füllt die Ecken weiß auf. Neben Weiß gilt ein dunkles Foto
+ * als durchgehend schwarz, und kein Wort wird mehr gelesen. Bleibt ein Lauf
+ * fast ohne Wörter, folgt deshalb ein zweiter ohne --deskew (seit 0.43.0).
  */
 final class PDFOcrHelper {
     use ErrorLog;
@@ -58,6 +63,9 @@ final class PDFOcrHelper {
 
     /** ocrmypdf: Platzhalter in der Textausgabe für eine Seite, an der Tesseract scheiterte */
     private const SKIPPED_PAGE = '[skipped page]';
+
+    /** Weniger Wörter auf jeder erkannten Seite: Verdacht, dass das Begradigen sie unlesbar gemacht hat */
+    private const MIN_WORDS = 5;
 
     /**
      * ocrmypdf und Tesseract stehen bereit.
@@ -126,6 +134,7 @@ final class PDFOcrHelper {
         $replacements = [
             '[PSM]' => (string) $psm,
             '[LANG]' => $language,
+            '[DESKEW]' => ['--deskew'],
             '[INPUT]' => $inputPath,
             '[OUTPUT]' => $outputPath,
         ];
@@ -185,6 +194,10 @@ final class PDFOcrHelper {
             $skippedPages = [];
         } elseif ($recognized !== null) {
             $skippedPages = self::skippedPages($recognized);
+            $words = $skippedPages === [] ? self::mostWordsOnPage($recognized) : null;
+            if ($words !== null && $words < self::MIN_WORDS) {
+                self::retryWithoutDeskew($inputPath, $outputPath, $configKey, $replacements, $environment, $words, $textDirectory === null ? $sidecarPath : null);
+            }
         }
         if ($skippedPages === null || $skippedPages !== []) {
             self::logWarning($skippedPages === null
@@ -193,6 +206,60 @@ final class PDFOcrHelper {
         }
 
         return self::logDebugAndReturn(true, "ocrmypdf ({$configKey}, PSM {$psm}): " . basename($inputPath) . ' -> durchsuchbares PDF');
+    }
+
+    /**
+     * Zweiter Lauf ohne Begradigen; ersetzt die Ausgabe nur, wenn er mehr Wörter
+     * liest als der erste. Scheitert er, bleibt das erste Ergebnis.
+     *
+     * @param array<string, string|list<string>> $replacements Platzhalter des ersten Laufs
+     * @param array<string, string> $environment
+     * @param int $words Wörter des ersten Laufs auf seiner besten Seite
+     * @param string|null $sidecarPath Textdatei des Aufrufers, null = keine verlangt
+     */
+    private static function retryWithoutDeskew(string $inputPath, string $outputPath, string $configKey, array $replacements, array $environment, int $words, ?string $sidecarPath): void {
+        $directory = TempPath::directory('ocrmypdf_straight');
+        $pdf = $directory . '/ocr.pdf';
+        $text = $directory . '/ocr.txt';
+        try {
+            $replacements = ['[DESKEW]' => [], '[OUTPUT]' => $pdf, '[SIDECAR]' => $text] + $replacements;
+            $output = [];
+            $returnCode = 0;
+            ConfinedTool::execute($configKey, $replacements, $output, $returnCode, ToolTimeout::forOcr($inputPath), outputs: ['[OUTPUT]', '[SIDECAR]'], environment: $environment);
+            if ($returnCode !== 0 || !File::exists($pdf) || !File::exists($text)) {
+                self::logDebug("ocrmypdf ohne Begradigen fehlgeschlagen (Code {$returnCode}): {$inputPath}");
+                return;
+            }
+            $recognized = File::read($text);
+            if (self::skippedPages($recognized) !== [] || (self::mostWordsOnPage($recognized) ?? 0) <= $words) {
+                return;
+            }
+            File::copy($pdf, $outputPath);
+            if ($sidecarPath !== null) {
+                File::copy($text, $sidecarPath);
+            }
+            self::logInfo("Texterkennung erst ohne Begradigen lesbar: {$inputPath}");
+        } finally {
+            Folder::delete($directory, true);
+        }
+    }
+
+    /**
+     * Wörter (ab drei Buchstaben oder Ziffern) auf der Seite, auf der die
+     * Textausgabe (--sidecar) die meisten hat.
+     *
+     * @return int|null null, wenn keine Seite erkannt wurde (alle hatten schon Text)
+     */
+    private static function mostWordsOnPage(string $sidecarText): ?int {
+        $most = null;
+        foreach (explode("\f", (string) preg_replace('/\f$/', '', $sidecarText)) as $part) {
+            if (str_starts_with(trim($part), '[OCR skipped on page')) {
+                continue;
+            }
+            $most = max($most ?? 0, (int) preg_match_all('/[\p{L}\p{N}]{3,}/u', $part));
+        }
+
+        return $most;
     }
 
     /**
