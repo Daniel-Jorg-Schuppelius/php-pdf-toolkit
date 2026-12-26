@@ -145,7 +145,7 @@ $document = $registry->extractTextOnly('/path/to/bankstatement.pdf', [
 ]);
 ```
 
-**Documents with text pages and scanned pages (since 0.44.0)** - `extractText()` checks every page of the text layer. Pages without text, or with fewer than `PDFHelper::MIN_EMBEDDED_CHARS` (20) characters next to an image (a stamp on a scan), are read by OCR in one run; empty pages are recognised beforehand and cost no OCR. The result carries every page in order, each ended by a form feed as `pdftotext` writes it; `isScanned` is `true`, `reader` stays `pdftotext`, and the metadata entry `ocrPages` lists the pages read by OCR. A document whose pages all have text is not read twice.
+**Documents with text pages and scanned pages (since 0.44.0)** - `extractText()` checks every page of the text layer. Pages without text, or with fewer than `PDFHelper::MIN_EMBEDDED_CHARS` (20) characters next to an image (a stamp on a scan), are read by OCR in one run; empty pages are recognised beforehand and cost no OCR. The result carries every page in order, each ended by a form feed as `pdftotext` writes it; `isScanned` is `true`, `reader` stays `pdftotext`, and `ocrPages()` (since 0.45.0, before that the metadata entry `ocrPages`) lists the pages read by OCR. A document whose pages all have text is not read twice. `PDFTextProvider::wordBoxes()` follows the same split since 0.45.0: words of the listed pages come from OCR, all others from the text layer. In 0.44.0 a single scanned page sent the whole document through OCR.
 
 ```php
 if ($document->unreadPages() !== []) {

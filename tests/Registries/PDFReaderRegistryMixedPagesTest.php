@@ -13,9 +13,9 @@ declare(strict_types=1);
 namespace Tests\Registries;
 
 use CommonToolkit\Helper\Platform;
-use PDFToolkit\Entities\PDFDocument;
+use PDFToolkit\Entities\{PDFDocument, WordBox};
 use PDFToolkit\Enums\PDFReaderType;
-use PDFToolkit\Helper\{OcrCache, PDFHelper, PDFSplitHelper, RasterLimit};
+use PDFToolkit\Helper\{OcrCache, PDFHelper, PDFSplitHelper, PDFTextProvider, RasterLimit};
 use PDFToolkit\Readers\{PDFToTextReader, TesseractReader};
 use PDFToolkit\Registries\PDFReaderRegistry;
 use Symfony\Component\Process\Process;
@@ -172,6 +172,44 @@ final class PDFReaderRegistryMixedPagesTest extends BaseTestCase {
         foreach (['Dear customer', '4711', '4712'] as $expected) {
             $this->assertStringContainsString($expected, (string) $document->text);
         }
+    }
+
+    public function test_wortboxen_kommen_nur_auf_der_gescannten_seite_aus_der_ocr(): void {
+        $path = ScanPdf::write($this->workDir . '/boxes.pdf', [['text' => self::LETTER], ['scan' => self::INVOICE], ['text' => self::LETTER]]);
+
+        foreach (['extractText', 'extractWithSelectiveOcr'] as $method) {
+            $document = PDFReaderRegistry::getInstance()->$method($path, ['language' => 'eng', 'qualityCheck' => false, 'dpi' => 150]);
+            $this->assertSame([2], $document->ocrPages(), $method);
+
+            $boxes = (new PDFTextProvider($path, $document))->wordBoxes('eng');
+
+            $pages = array_map(static fn (WordBox $box): int => $box->page, $boxes);
+            $this->assertSame([1, 2, 3], array_values(array_unique($pages)), $method);
+            foreach ($boxes as $box) {
+                $this->assertSame($box->page === 2, $box->confidence !== null, "Seite {$box->page}: {$box->text}");
+            }
+            $this->assertContains('4711', array_map(static fn (WordBox $box): string => $box->text, $boxes));
+        }
+    }
+
+    public function test_wortboxen_eines_ganz_gescannten_dokuments_kommen_aus_der_ocr(): void {
+        $path = ScanPdf::write($this->workDir . '/scan.pdf', [['scan' => self::INVOICE], ['scan' => self::SECOND_INVOICE]]);
+
+        $boxes = (new PDFTextProvider($path))->wordBoxes('eng');
+
+        $this->assertSame([1, 2], array_values(array_unique(array_map(static fn (WordBox $box): int => $box->page, $boxes))));
+        $this->assertNotContains(null, array_map(static fn (WordBox $box): ?float => $box->confidence, $boxes));
+    }
+
+    public function test_ohne_erkannte_woerter_behaelt_die_seite_ihre_textebene(): void {
+        $path = ScanPdf::write($this->workDir . '/stamp.pdf', [['text' => self::LETTER], ['text' => 'Received'], ['text' => 'Received']]);
+        $document = new PDFDocument('', PDFReaderType::Pdftotext, true, $path, [PDFDocument::META_OCR_PAGES => [2, 3]]);
+        RasterLimit::configureMaxPages(1);
+
+        $boxes = (new PDFTextProvider($path, $document))->wordBoxes('eng');
+
+        $this->assertSame([1, 2, 3], array_values(array_unique(array_map(static fn (WordBox $box): int => $box->page, $boxes))));
+        $this->assertContains('Received', array_map(static fn (WordBox $box): string => $box->text, $boxes));
     }
 
     /** @param list<array{text?: string, scan?: string}> $pages */

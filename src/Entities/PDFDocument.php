@@ -84,6 +84,19 @@ final readonly class PDFDocument {
     }
 
     /**
+     * Seiten, deren Text aus der Texterkennung stammt, während die übrigen eine
+     * Textebene tragen (seit 0.45.0). Leer auch, wenn die Texterkennung das ganze
+     * Dokument las: Dann ist nur isScanned gesetzt.
+     *
+     * @return list<int> Seitennummern (1-basiert)
+     */
+    public function ocrPages(): array {
+        $pages = $this->getMeta(self::META_OCR_PAGES);
+
+        return is_array($pages) ? array_values(array_filter($pages, is_int(...))) : [];
+    }
+
+    /**
      * Gibt den Text zurück oder einen Fallback-Wert.
      */
     public function getTextOrDefault(string $default = ''): string {
