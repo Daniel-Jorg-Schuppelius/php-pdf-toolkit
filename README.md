@@ -22,13 +22,13 @@ A PHP 8.3+ library for extracting text from PDF documents and creating PDFs with
 - **Multiple PDF Writers** with automatic fallback:
   - `Dompdf` - HTML to PDF conversion (pure PHP, LGPL). Since 0.44.0 a `<script>` in the HTML no longer ends up as document JavaScript in the PDF, unless `disable_javascript => false` is passed; embedded PHP is always off
   - `TCPDF` - Programmatic PDF creation (pure PHP, LGPL). Since 0.44.0 local images referenced by the HTML (also inside SVG and as list symbols) are only loaded from the directories in the option `chroot` (a path or a list, the same option as for Dompdf); without it only images embedded as `data:` URIs are drawn. Before, the fallback from Dompdf to TCPDF lifted Dompdf's file restriction
-  - `wkhtmltopdf` - High-quality HTML rendering via WebKit (external tool); since 0.34.0 always called with `--disable-local-file-access` and, unless `disable_javascript => false` is passed, `--disable-javascript`. Directories the HTML may load images or fonts from are named in the option `allow_local_paths`
+  - `wkhtmltopdf` - High-quality HTML rendering via WebKit (external tool); since 0.34.0 always called with `--disable-local-file-access` and, unless `disable_javascript => false` is passed, `--disable-javascript`. Directories the HTML may load images or fonts from are named in the option `allow_local_paths` or, since 0.45.0, `chroot` as for the other writers. Since 0.45.0 it also loads nothing from the network, like Dompdf, unless `remote_enabled => true` is passed: an `<iframe>` pointing at an internal address used to end up readable in the PDF. wkhtmltopdf has no switch for that, so the writer sets a proxy that refuses every connection; sources that are blocked are missing from the PDF and named in a warning. wkhtmltopdf has been unmaintained upstream since 2023 - prefer Dompdf or TCPDF for new code
 
-- **Automatic Writer Selection** - Uses the first available writer by priority
+- **Automatic Writer Selection** - Uses the first available writer by priority. A preferred writer that cannot take the content (missing tool, content type) is replaced by the next one; since 0.45.0 that is a warning in the log. Content with the metadata `invoice_xml` only goes to `ZugferdWriter` (registered since 0.45.0): if the invoice cannot be embedded, `createPdf()` returns `false` and `createPdfString()` `null`, where the next writer used to return a plain PDF without the invoice. Asking for `PDFWriterType::Zugferd` without `invoice_xml` fails as well
 - **Multiple Input Formats** - HTML, plain text, or HTML files
 - **Metadata Support** - Title, author, subject for generated PDFs
 - **Stationery Overlay** - `StationeryOverlayWriter` places a letterhead PDF as a layer *under* imported content pages, with separate assets for the first and following pages. FPDI only imports page content, so filled form fields, stamps and comments are written into the content first and hidden layers are removed (`$notes`); a stationery path that does not exist is an error; files the free FPDI parser cannot read (compressed cross-references) are rewritten with `PDFOptimizeHelper::clean()`
-- **ZUGFeRD / Factur-X** - `ZugferdWriter` writes PDF/A-3 with the invoice XML (`factur-x.xml`, AFRelationship `Alternative`). The option `attachments` embeds further files next to it, such as supporting documents of an e-invoice: each entry has `name`, `content` and optionally `mime`, `description` and `relationship` (default `Supplement`, see `ZugferdWriter::ATTACHMENT_RELATIONSHIPS`). Every file is listed in the catalog's `/AF` array. Names that repeat, ignoring case, and empty files are skipped with a warning. With TCPDF 7 the invoice is also declared in the XMP metadata (Factur-X/ZUGFeRD extension schema: `DocumentFileName`, `Version`, `ConformanceLevel` from `zugferd_profile`). `embedIntoPdf($sourcePdfPath, $invoiceXml, $options)` takes the pages of an existing PDF unchanged (as form XObjects) and writes them with a new invoice XML and the `attachments` as PDF/A-3, e.g. to add supporting documents to an invoice issued elsewhere; document-level content of the source (embedded files including the old invoice, bookmarks, links, form fields, tags, metadata, signatures) is not taken over, and a parser failure is retried once after `PDFOptimizeHelper::clean()`. `ZugferdReader::extractInvoice()` returns the invoice XML together with its embedded file name. An invoice XML under a non-standard name is recognised by its content also when it is encoded in UTF-16 or UTF-32 (since 0.34.1); the bytes are returned as embedded. Since 0.34.2 `isZugferdPdf()` follows the same rule as `extractInvoice()`: without a known file name, an `.xml` attachment whose content looks like an invoice counts; before, it compared file names only, so callers that ask first and read afterwards missed such invoices. Since 0.34.2 the embedded PDF/A text fonts (Helvetica, Times, Courier) carry the glyph names of the WinAnsi encoding for `ß`, `·` and `µ` (`Type1GlyphNames`, `scripts/fix-pdfa-glyph-names.php`); before, veraPDF reported these characters as missing glyphs in every PDF/A that used one of the fonts. Under TCPDF 7 every output passes `PDFXrefHelper::rebuild()`: tc-lib-pdf locates objects by a regex over the whole buffer and stores embedded files uncompressed in PDF/A-3 mode, so an attached PDF used to break the cross-reference table; the helper rebuilds it from a sequential pass (objects only where the previous one ends, streams skipped by their direct `/Length`) and rejects anything else - cross-reference streams, incremental revisions, indirect or wrong lengths, signatures - instead of guessing (since 0.31.0)
+- **ZUGFeRD / Factur-X** - `ZugferdWriter` writes PDF/A-3 with the invoice XML (`factur-x.xml`, AFRelationship `Alternative`). The option `attachments` embeds further files next to it, such as supporting documents of an e-invoice: each entry has `name`, `content` and optionally `mime`, `description` and `relationship` (default `Supplement`, see `ZugferdWriter::ATTACHMENT_RELATIONSHIPS`). Every file is listed in the catalog's `/AF` array. Names that repeat, ignoring case, and empty files are skipped with a warning. With TCPDF 7 the invoice is also declared in the XMP metadata (Factur-X/ZUGFeRD extension schema: `DocumentFileName`, `Version`, `ConformanceLevel` from `zugferd_profile`; since 0.45.0, without that option, from the guideline ID in the invoice XML instead of always EN 16931, with a warning if the two differ, and an unknown level is an error, because the XMP declaration was silently missing with it). With TCPDF 6 there is no XMP declaration, and veraPDF rejects the attachment annotations (ISO 19005-3, 6.3.3): the result is neither a valid ZUGFeRD file nor PDF/A-3, so use TCPDF 7 for invoices. The option `render_engine` chooses who lays out the HTML: `dompdf` (more CSS, e.g. `position: absolute`) or `tcpdf`. Without it TCPDF 7 lays it out itself, as before; since 0.45.0 `dompdf` is also honoured under TCPDF 7, where it used to be ignored. `embedIntoPdf($sourcePdfPath, $invoiceXml, $options)` takes the pages of an existing PDF unchanged (as form XObjects) and writes them with a new invoice XML and the `attachments` as PDF/A-3, e.g. to add supporting documents to an invoice issued elsewhere; document-level content of the source (embedded files including the old invoice, bookmarks, links, form fields, tags, metadata, signatures) is not taken over, and a parser failure is retried once after `PDFOptimizeHelper::clean()`. The result is always marked as PDF/A-3, but it only conforms if the pages of the source do. Since 0.45.0 the parameter `$notes` reports the most common violation, fonts that are not embedded (`PdfToolNote::FontsNotEmbedded`, needs `pdffonts`); `PDFAComplianceHelper::verify()` on the result covers the rest. `ZugferdReader::extractInvoice()` returns the invoice XML together with its embedded file name. An invoice XML under a non-standard name is recognised by its content also when it is encoded in UTF-16 or UTF-32 (since 0.34.1); the bytes are returned as embedded. Since 0.34.2 `isZugferdPdf()` follows the same rule as `extractInvoice()`: without a known file name, an `.xml` attachment whose content looks like an invoice counts; before, it compared file names only, so callers that ask first and read afterwards missed such invoices. Since 0.34.2 the embedded PDF/A text fonts (Helvetica, Times, Courier) carry the glyph names of the WinAnsi encoding for `ß`, `·` and `µ` (`Type1GlyphNames`, `scripts/fix-pdfa-glyph-names.php`); before, veraPDF reported these characters as missing glyphs in every PDF/A that used one of the fonts. Under TCPDF 7 every output passes `PDFXrefHelper::rebuild()`: tc-lib-pdf locates objects by a regex over the whole buffer and stores embedded files uncompressed in PDF/A-3 mode, so an attached PDF used to break the cross-reference table; the helper rebuilds it from a sequential pass (objects only where the previous one ends, streams skipped by their direct `/Length`) and rejects anything else - cross-reference streams, incremental revisions, indirect or wrong lengths, signatures - instead of guessing (since 0.31.0). Numbers from the file are checked against its size before they are used (since 0.45.0): a `/Size` of some billions in a file of a few hundred bytes used to exhaust the memory
 
 ### Additional Helpers
 
@@ -40,12 +40,12 @@ A PHP 8.3+ library for extracting text from PDF documents and creating PDFs with
 - **Encrypted Layers** - `CipherLayerSolver` resolves encrypted content layers so that text extraction also works on protected documents
 - **Broken ToUnicode Tables** - `GlyphNameLayer` (via `PDFTextProvider::glyphNameText()`) rebuilds the text layer from the fonts' glyph names, so a PDF whose ToUnicode table maps every glyph to the wrong character still yields its exact text - no OCR, no guessing. Needs `mutool` (mupdf-tools)
 - **Page furniture** - `PageFurnitureDetector::in()` finds running headers and footers in extracted text: lines that stand at the same distance from the page edge on at least 60 % of the pages and never inside a page (digits ignored, so page counters and print dates match). It returns line indices of the cleaned text instead of removing anything, because callers often still need those lines (account number, statement number). Lines with an amount or a leading date are never furniture; column headers are recognised through an optional callback of the caller (since 0.28.0)
-- **Pages** - `PDFPageHelper` arranges pages (order, rotation per page, drop, duplicate, blank pages), rotates, puts several pages on one sheet (`nup`, 1-16, optional frame; 1 per sheet resizes), stamps page numbers and text watermarks (`stamp`, Windows-1252 only; `unsupportedStampCharacters()` names characters that would become question marks, `PdfToolNote::CharactersReplaced` reports them), renders thumbnails and page images (within the pixel limit, see [Raster limits](#raster-limits-since-0321)), extracts embedded images (`extractImages`, pdfimages); `PDFCropHelper::cropToGrid()` splits every page into a grid of parts. All page operations keep the content streams - nothing is rasterised, text stays text. Tools that embed or cut pages (`nup`, `cropToGrid()`, `cropToGridFiles()`) write visible form fields, stamps and comments into the page content and drop what is hidden; `$notes` says so (`PdfToolNote::AnnotationsFlattened`, `AnnotationsLost`, `HiddenLayersRemoved`). `PDFPageExtrasHelper` tells whether a file has annotations or hidden layers and prepares it for other content-only tools. Needs `mutool`; the scripts under `data/mupdf/` run with MuPDF 1.17, 1.19, 1.21, 1.25 and 1.27
+- **Pages** - `PDFPageHelper` arranges pages (order, rotation per page, drop, duplicate, blank pages), rotates, puts several pages on one sheet (`nup`, 1-16, optional frame; 1 per sheet resizes), stamps page numbers and text watermarks (`stamp`, Windows-1252 only; `unsupportedStampCharacters()` names characters that would become question marks, `PdfToolNote::CharactersReplaced` reports them), renders thumbnails and page images (within the pixel limit, see [Raster limits](#raster-limits-since-0321)), extracts embedded images (`extractImages`, pdfimages; size limits since 0.45.0, see [Raster limits](#raster-limits-since-0321)); `PDFCropHelper::cropToGrid()` splits every page into a grid of parts. All page operations keep the content streams - nothing is rasterised, text stays text. Tools that embed or cut pages (`nup`, `cropToGrid()`, `cropToGridFiles()`) write visible form fields, stamps and comments into the page content and drop what is hidden; `$notes` says so (`PdfToolNote::AnnotationsFlattened`, `AnnotationsLost`, `HiddenLayersRemoved`). `PDFPageExtrasHelper` tells whether a file has annotations or hidden layers and prepares it for other content-only tools. Needs `mutool`; the scripts under `data/mupdf/` run with MuPDF 1.17, 1.19, 1.21, 1.25 and 1.27
 - **Cropping** - `PDFCropHelper` cuts halves, percentages or a box out of a page (`cropToBox()` and friends, Ghostscript), crops to the drawn content, resizes and centres. Ghostscript drops the text it cut off but keeps every image whole, so half a scanned page still carries the other half: call `removeHiddenContent()` on the result, before resizing it (afterwards the page no longer ends at the cut) - it removes text, lines and image pixels outside the visible page, as `cropToGrid()` does on its own. Images end at the edge afterwards and are packed without loss, which makes a JPEG scan larger in most cases (measured: up to 2.4 times); pass `lossless: true` to `resizeToFit()`/`resizeToFitCentered()` so Ghostscript does not turn them back into JPEGs. What cannot be cut (images inside tiling patterns, skewed ones, those with a colour as mask, any image with MuPDF older than 1.19) stays as it is and `$notes` says so (`PdfToolNote::CutContentRemains`)
 - **Split and merge** - `PDFSplitHelper` takes out pages, page sets and parts, `PDFMergeHelper` joins files. Files without annotations and hidden layers are split with `mutool merge`; the others with `PDFPageHelper::extract()`, which keeps form fields, stamps, comments, links, bookmarks and named destinations of the pages (then `pdftk`, poppler). A page that does not exist, or a part that fails, is a failure - never a smaller or shorter result. Merging uses `qpdf`, then `pdfunite`, then `pdftk`, and counts pages, annotations and hidden layers of the result, because `pdfunite` reports success after losing annotations; document properties (title, bookmarks, attachments, layers) come from the first file, hidden layers of the others are removed
-- **Security** - `PDFSecurityHelper` probes, sets (AES-256 with permissions) and removes password protection. Passwords never travel on the command line. Needs `mutool`. `isSigned()` detects digital signatures by the `/ByteRange` entry and, with `mutool`, by signed signature fields and `/Perms`; it does not validate them (since 0.31.0)
+- **Security** - `PDFSecurityHelper` probes, sets (AES-256 with permissions) and removes password protection. Passwords never travel on the command line. Since 0.45.0 `isEncrypted()` and `needsUserPassword()` look for the encryption dictionary in the raw data when `mutool` is missing or fails on the file; before, an encrypted file it could not read counted as unencrypted. `probe()` still returns `null` for "cannot tell". `decrypt()` accepts the passwords a foreign file may carry (commas, control characters, more than 127 bytes) except those with NUL or a line break; the stricter `isValidPassword()` only applies to passwords that `encrypt()` sets. Needs `mutool`. `isSigned()` detects digital signatures by the `/ByteRange` entry and, with `mutool`, by signed signature fields and `/Perms`; it does not validate them (since 0.31.0)
 - **Optimize** - `PDFOptimizeHelper` shrinks PDFs (`strong` via Ghostscript, `lossless` via OCRmyPDF's optimizer, `custom` with resolution and JPEG quality), repairs them (`clean`, rewrite without object streams) and converts to PDF/A-2b
-- **PDF/A compliance** - `PDFAComplianceHelper::verify()` checks a file against ISO 19005 (the level declared in its XMP, else 2b) and returns the verdict with the violated clauses. veraPDF is the reference checker; PdfCraft CLI is the fallback without Java (2b/3b only, fewer rules), and the result always names the engine. Both are optional and self-installing via `installscript/install-dependencies.sh` (the `install` objects in `config/executables.json`)
+- **PDF/A compliance** - `PDFAComplianceHelper::verify()` checks a file against ISO 19005 (the level declared in its XMP, else 2b) and returns the verdict with the violated clauses. veraPDF is the reference checker; PdfCraft CLI is the fallback without Java (2b/3b only, fewer rules), and the result always names the engine. `unembeddedFonts()` names the fonts a file uses without embedding them (`pdffonts`, `null` if it cannot tell, since 0.45.0). Both checkers are optional and self-installing via `installscript/install-dependencies.sh` (the `install` objects in `config/executables.json`)
 - **Text in content-stream order** - `PDFHelper::contentOrderText()` returns the text in the order of the content stream (`pdftotext -raw`), for layouts whose watermark or column set tears the layout and default text apart; the catalog key `pdftotext-raw` stays the default mode without `-layout` (since 0.34.0)
 - **OCR layer by construction** - `PDFHelper::hasInvisibleTextOverImage($pdf, $page = 1)` tells whether a page draws invisible text (render mode 3) over an image and no visible text - the build of every OCR text layer, whatever produced it (`mutool trace`, since 0.34.0)
 - **Metadata** - `PDFMetadataHelper` sets or clears the Info dictionary (and drops stale XMP); reading stays in `PDFHelper::getMetadata()`
@@ -60,7 +60,7 @@ A PHP 8.3+ library for extracting text from PDF documents and creating PDFs with
 
 ## Requirements
 
-- PHP 8.3+
+- PHP 8.3 to 8.6 with `dom`, `gd`, `intl`, `mbstring`, `simplexml` and `xmlreader` (declared in `composer.json` since 0.45.0)
 
 ### For Text Extraction (at least one)
 
@@ -117,7 +117,7 @@ composer require dompdf/dompdf
 # Or TCPDF (alternative, pure PHP)
 composer require tecnickcom/tcpdf
 
-# Or wkhtmltopdf (external tool, best quality)
+# Or wkhtmltopdf (external tool, unmaintained upstream since 2023)
 sudo apt install wkhtmltopdf
 ```
 
@@ -135,7 +135,7 @@ $document = $registry->extractText('/path/to/file.pdf', [
 
 if ($document->hasText()) {
     echo $document->text;
-    echo "Reader: " . $document->reader;
+    echo "Reader: " . $document->reader?->value;
     echo "Scanned: " . ($document->isScanned ? 'Yes' : 'No');
 }
 
@@ -158,8 +158,9 @@ if ($document->unreadPages() !== []) {
 ### PDF Creation
 
 ```php
-use PDFToolkit\Registries\PDFWriterRegistry;
 use PDFToolkit\Entities\PDFContent;
+use PDFToolkit\Enums\PDFWriterType;
+use PDFToolkit\Registries\PDFWriterRegistry;
 
 $registry = PDFWriterRegistry::getInstance();
 
@@ -183,7 +184,7 @@ $registry->createPdf($content, '/path/to/output.pdf', [
 ]);
 
 // Use specific writer
-$registry->createPdf($content, '/path/to/output.pdf', [], 'dompdf');
+$registry->createPdf($content, '/path/to/output.pdf', [], PDFWriterType::Dompdf);
 
 // Get PDF as string (for download/streaming)
 $pdfString = $registry->createPdfString($content);
@@ -194,11 +195,13 @@ echo $pdfString;
 ### Check Available Tools
 
 ```php
-// Readers
+use PDFToolkit\Registries\PDFReaderRegistry;
+use PDFToolkit\Registries\PDFWriterRegistry;
+
+// Readers (getReaderInfo() since 0.45.0)
 $readerRegistry = PDFReaderRegistry::getInstance();
 foreach ($readerRegistry->getReaderInfo() as $info) {
     echo "{$info['name']}: " . ($info['available'] ? '✓' : '✗') . "\n";
-}
 }
 
 // Writers
@@ -227,6 +230,8 @@ Tool paths can be configured in `config/executables.json`:
 }
 ```
 
+A relative file name that starts with `-` or `@` would be an option for most tools (`-v`) or a file with options (`@args`). Since 0.45.0 `Config` puts `./` in front of it wherever a placeholder stands for a path; code that builds a command line of its own can use `Config::pathArgument()`.
+
 ### Time Limits
 
 Every external tool runs through `CommonToolkit\Helper\Shell` with a time limit (php-common-toolkit ≥ 2.9). The limits live in one place, `PDFToolkit\Helper\ToolTimeout`:
@@ -241,7 +246,7 @@ Every external tool runs through `CommonToolkit\Helper\Shell` with a time limit 
 | `VERAPDF` | 300 s | veraPDF (PDF/A compliance) |
 | `PDFCRAFT` | 120 s | PdfCraft CLI (PDF/A fallback) |
 
-Scaled limits are capped at 4 h (`ToolTimeout::MAX`) and never drop below `Shell::getDefaultTimeout()`, so `Shell::setDefaultTimeout(…)` in a worker raises them for long OCR runs. When a limit is hit, the whole process tree is killed and the call reports a failure — an OCR reader never returns the text of the remaining pages as a result, and neither does it when a page fails for any other reason (non-zero exit code, missing output, fewer rendered pages than the PDF has) - nothing is cached then; an empty page is not a failure; the optimizer and single-page rendering also remove a half-written output file. `PDFOptimizeHelper::compress()` tells a failure (including a time-out) apart from "nothing saved" through its optional by-reference parameter `$failed`.
+Scaled limits are capped at 4 h (`ToolTimeout::MAX`) and never drop below `Shell::getDefaultTimeout()`, so `Shell::setDefaultTimeout(…)` in a worker raises them for long OCR runs. When a limit is hit, the whole process tree is killed and the call reports a failure — an OCR reader never returns the text of the remaining pages as a result, and neither does it when a page fails for any other reason (non-zero exit code, missing output, fewer rendered pages than the PDF has) - nothing is cached then; an empty page is not a failure. What happens to the output file is described under [Output Files](#output-files-since-0450). `PDFOptimizeHelper::compress()` tells a failure (including a time-out) apart from "nothing saved" through its optional by-reference parameter `$failed`.
 
 `phpstan.neon.dist` includes the common-toolkit rule that reports direct process calls (`exec`, `proc_open`, backticks, Symfony Process …) outside `Shell`.
 
@@ -269,16 +274,17 @@ If the boxes cannot be read (pdfinfo fails or prints `inf`), nothing is rasteris
 
 - **Limit** - `PDFSettings.raster_max_pixels`, default 150 000 000 pixels per page (`RasterLimit::DEFAULT_MAX_PIXELS`). A0 at 300 dpi (139 MP) and A1 through OCRmyPDF (124 MP at 400 dpi) pass; A0 and larger is refused for OCRmyPDF. `pdftoppm` needs a little under 4 bytes per pixel: the 9000 pt page above, rendered at the limit (12247 × 12247 pixels, 98 dpi), took 0.6 GB. `RasterLimit::configure($maxPixels)` sets the limit for one process. It can be raised, not switched off; a value that is not a positive number counts as the default.
 - **Page limit (since 0.44.0)** - `PDFSettings.raster_max_pages`, default 1000 pages per run (`RasterLimit::DEFAULT_MAX_PAGES`, for one process `RasterLimit::configureMaxPages()`). A PDF of 200 KB can carry 20 000 empty pages, and each costs an image in the temp directory and a Tesseract run. A run over more pages is refused, not shortened: `renderPages()` returns `[]`, `toBlackAndWhite()` `null`, `scanPages()` names all pages in `$failedPages`, `makeSearchable()` gives the reason in `$messages`, the OCR readers fail (`PDFDocument::ocrFailed()`, for mixed documents `unreadPages()`). Only the requested pages count, so longer documents can be processed in ranges. `thumbnails()` still shows the first pages. PDF/A conversion and the lossless optimizer run without recognition and have no page limit.
+- **Embedded images (since 0.45.0)** - `PDFPageHelper::extractImages()` asks `pdfimages -list` first: an image above the pixel limit, or images that together exceed the limit times the number of pages (at least 10), are refused with an empty result instead of being unpacked. A PDF of a few kilobytes can carry images of several gigabytes.
 - **Page boxes** - `PDFHelper::getAllPageBoxes($file, $firstPage, $lastPage)` returns `PageBoxes` (MediaBox, CropBox, rotation) per page from `pdfinfo -box`, for every page of the range or none. `PageBoxes::largest()` is the size to check before rasterising, `PageSize::pixelsAt($dpi)` the pixel count `pdftoppm` produces at that resolution. `getAllPageSizes()` still returns the CropBox, the visible page, for format detection. Applications that check page sizes before rasterising should check `largest()`.
 - **Visible page** - `renderPageToImage()`, `renderPageToBase64()` and `renderPages()` take `cropBox: true` to rasterise the CropBox only (`pdftoppm -cropbox`), as a viewer shows the page. The default stays the MediaBox: it is the coordinate system of `pdftotext -bbox` and therefore of the word boxes. `thumbnails()` and `BarcodeHelper::scanPages()` use the visible page. OCR (Tesseract and OCRmyPDF) keeps reading the MediaBox, like `pdftotext`. The switch is passed as an extra argument, so overridden `pdftoppm-*` entries in your own configuration keep working.
 - **No memory limit per process** - Limiting the address space of the tool (`ulimit -v`, `prlimit --as`) was tried and not adopted: `pdftoppm` (poppler 25.03) answers a failed allocation with "Out of memory" on stderr, a 1 × 1 pixel image and exit code 0, so the failure would pass as an empty page. `RLIMIT_AS` also counts reserved address space and breaks multi-threaded tools (OCRmyPDF, Tesseract, Java). Bound the memory of a worker in the service manager instead (cgroup, systemd `MemoryMax=`).
-- **Known limits** - The pixel limit applies per page: a document with many pages near the limit still costs time and temporary disk space for each of them, and Tesseract recognises several pages in parallel. Large embedded images are decoded by poppler, `pdfimages` and OCRmyPDF regardless of the page size. `/UserUnit` is ignored by `pdftoppm` (checked) but applied by Ghostscript and MuPDF, and `pdfinfo` does not report it; for OCRmyPDF its own check remains the bound there (`--max-image-mpixels`, by default it refuses images above 500 MP).
+- **Known limits** - The pixel limit applies per page: a document with many pages near the limit still costs time and temporary disk space for each of them, and Tesseract recognises several pages in parallel. Large embedded images are decoded by poppler and OCRmyPDF regardless of the page size. `/UserUnit` is ignored by `pdftoppm` (checked) but applied by Ghostscript and MuPDF, and `pdfinfo` does not report it; for OCRmyPDF its own check remains the bound there (`--max-image-mpixels`, by default it refuses images above 500 MP).
 
 ### Searchable PDF and OCRmyPDF (since 0.25.0)
 
 `PDFOcrHelper::makeSearchable()` is the one OCRmyPDF path of the package: applications use it for a searchable PDF (an invisible text layer over the page images), `OcrMyPDFReader` uses it with `--sidecar` to read the recognised text. Language data (`TESSDATA_PREFIX` with `configs/`), one Tesseract thread per call and the time limit `ToolTimeout::forOcr()` are set in this one place. All six entries in `config/executables.json` (`ocrmypdf`, `ocrmypdf-force`, `ocrmypdf-force-pages`, each with a `-sidecar` variant) carry the same switches and differ only in `--skip-text`/`--force-ocr`, the page list and the sidecar file; `PDFOcrHelperTest` keeps it that way.
 
-When Tesseract fails on a single page (its time limit per page, image too large), OCRmyPDF copies that page without text and still exits with 0. Only the sidecar file names the page, so every call writes one, and `makeSearchable()` reports the page numbers through its last parameter `$skippedPages`: `[]` means every requested page was read (a page without writing counts as read), a list names the pages without recognised text, `null` means it could not be determined. `OcrMyPDFReader` returns `null` for such a document instead of a partial text. `PDFReaderRegistry::extractText()` tells both cases of a missing text apart: `PDFDocument::ocrFailed()` is true when no OCR reader finished, false when the document was read and carries no writing.
+When Tesseract fails on a single page (its time limit per page, image too large), OCRmyPDF copies that page without text and still exits with 0. Only the sidecar file names the page, so every call writes one, and `makeSearchable()` reports the page numbers through its last parameter `$skippedPages`: `[]` means every requested page was read (a page without writing counts as read), a list names the pages without recognised text, `null` means it could not be determined. `OcrMyPDFReader` returns `null` for such a document instead of a partial text. For pages with a text layer, which OCRmyPDF skips, the sidecar only holds a remark; since 0.45.0 the reader takes their text from the output PDF, before it was missing. `PDFReaderRegistry::extractText()` tells both cases of a missing text apart: `PDFDocument::ocrFailed()` is true when no OCR reader finished, false when the document was read and carries no writing.
 
 | Switch | Why |
 | ------ | --- |
@@ -307,6 +313,12 @@ A model that is not on that list - typically a fine-tuned one such as `deu_finet
 
 Rendered pages, OCR output and extracted text are document content. All work files of the tool calls go through `TempPath`: directories `0700`, files created exclusively with `0600`, names from `random_bytes` instead of `uniqid()`. A tool that writes into a pre-created file only truncates it, so the permissions stay. The cross-process OCR cache (`OcrCache`, default `<temp>/pdftoolkit_ocr`) is created with `0700` and its entries with `0600`; if the default directory belongs to another user, the cache switches itself off instead of reading or writing there. Since 0.25.3 entries live 24 hours by default (`PDFSettings.ocr_cache_ttl`, seconds) and expired entries are removed while writing (at most once per hour per process) or with `OcrCache::prune()` - before, an entry was only deleted when the same file was read again, so a document converted once stayed on disk. Tools that want a longer cache (e.g. a catalog test run) call `OcrCache::configure(ttl: ..., directory: ...)` for their own process and directory. `ZugferdReader` no longer builds the output path from the attachment name inside the PDF.
 
+### Output Files (since 0.45.0)
+
+The helpers that let an external tool write a PDF (crop, pages, merge, split, optimize, OCR, encrypt, sanitize, redact and so on) build it in the temp directory first and move it into place only when the tool has succeeded (`StagedOutput`), as does `WkhtmltopdfWriter`. After a failure, a time-out or "nothing saved" the output path is as it was: no half-written file, and an existing file keeps its content. Before, some methods left a fragment, some deleted the existing file, and an old file at the output path could pass as the result of a run that wrote nothing - so check the return value, not whether the file exists. Source and output may be the same path. The last step writes next to the target and renames, so a full disk does not destroy the existing file either.
+
+Methods that write several files (`renderPages()`, `extractImages()`, `cropToGridFiles()`) deliver the complete set or nothing and return only files of this run; older files in the directory are left alone, files of the same name are replaced. `PDFHelper::renderPageToImage()` with a path of its own still writes there directly and removes the image after a failure.
+
 ### Hardening of Ghostscript and ImageMagick (since 0.24.1)
 
 The input PDFs usually come from third parties, so the two programs that can execute or load more than the page content are restricted explicitly:
@@ -327,8 +339,9 @@ PDFReaderRegistry → [Readers by Priority] → PDFDocument
 PDFWriterRegistry → [Writers by Priority] → PDF File
                           ↓
               DompdfWriter (10)        # HTML→PDF, pure PHP
+              ZugferdWriter (15)       # PDF/A-3 with invoice XML, only for content with invoice_xml
               TcpdfWriter (20)         # Programmatic, pure PHP
-              WkhtmltopdfWriter (30)   # Best HTML rendering
+              WkhtmltopdfWriter (30)   # HTML via WebKit, unmaintained upstream
 ```
 
 ## License
@@ -337,6 +350,6 @@ AGPL-3.0-or-later - see [LICENSE](LICENSE) file.
 
 ## Versions
 
-Releases are tagged in Git; `git tag --sort=-v:refname` lists them (latest: v0.25.3). There is no separate changelog file — the tags and the commit history are the record.
+Releases are tagged in Git; `git tag --sort=-v:refname` lists them. There is no separate changelog file — the tags and the commit history are the record.
 
-The CI runs the MuPDF-based tests against MuPDF 1.17 and 1.21 as well (`scripts/ci/mupdf-alt.sh`, packages from the Debian pool with pinned checksums), because servers often run an older MuPDF than the development machine.
+The CI runs the test suite on PHP 8.3 to 8.6 with TCPDF 7 (TCPDF 6 is not covered), and the MuPDF-based tests against MuPDF 1.17, 1.19 and 1.21 as well (`scripts/ci/mupdf-alt.sh`, packages from the Debian and Ubuntu pools with pinned checksums), because servers often run an older MuPDF than the development machine.

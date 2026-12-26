@@ -30,6 +30,7 @@ try {
         'line-count' => (new PDFDocument("a\r\nb\rc\nd", null, false, '/pfad/beleg.pdf'))->getLineCount(),
         'word-match' => (new ReflectionMethod(TextQualityAnalyzer::class, 'calculateWordMatchScore'))->invoke(null, 'Kontostand am Monatsende', 'deu'),
         'word-length' => (new ReflectionMethod(TextQualityAnalyzer::class, 'calculateWordLengthScore'))->invoke(null, 'Kontostand am Monatsende'),
+        'missing-chars' => (new ReflectionMethod(TextQualityAnalyzer::class, 'calculateMissingCharsScore'))->invoke(null, 'Kontostand am Monatsende'),
         'xref-name' => (new ReflectionMethod(PDFXrefHelper::class, 'skipObject'))->invoke(null, "1 0 obj\n<< /Type /Catalog >>\nendobj\n", 7, 36, 1),
         default => throw new InvalidArgumentException("Unbekannter Fall: {$case}"),
     };

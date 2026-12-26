@@ -14,14 +14,16 @@ namespace PDFToolkit\Writers;
 
 use Com\Tecnick\Pdf\Import\ImportException;
 use Com\Tecnick\Pdf\Tcpdf as TcpdfEngine;
+use CommonToolkit\Helper\Data\XmlHelper;
 use CommonToolkit\Helper\FileSystem\File;
 use CommonToolkit\Helper\Platform;
 use Dompdf\{Dompdf, Options};
 use ERRORToolkit\Traits\ErrorLog;
+use InvalidArgumentException;
 use PDFToolkit\Contracts\PDFWriterInterface;
 use PDFToolkit\Entities\PDFContent;
-use PDFToolkit\Enums\PDFWriterType;
-use PDFToolkit\Helper\{FpdiPageSize, PDFAttachmentHelper, PDFOptimizeHelper, PDFXrefHelper, TempPath};
+use PDFToolkit\Enums\{PDFWriterType, PdfToolNote};
+use PDFToolkit\Helper\{FpdiPageSize, PDFAComplianceHelper, PDFAttachmentHelper, PDFOptimizeHelper, PDFXrefHelper, TempPath};
 use RuntimeException;
 use setasign\Fpdi\PdfParser\PdfParserException;
 use setasign\Fpdi\Tcpdf\Fpdi;
@@ -31,9 +33,11 @@ use Throwable;
 /**
  * PDF/A-3 Writer für ZUGFeRD/Factur-X E-Rechnungen.
  *
- * Erstellt konforme PDF/A-3 Dateien mit eingebetteter XML-Rechnung.
- * Nutzt Dompdf für bessere HTML/CSS-Unterstützung bei der visuellen Darstellung,
- * und TCPDF für PDF/A-3-Konformität und XML-Einbettung.
+ * Erstellt PDF/A-3 Dateien mit eingebetteter XML-Rechnung.
+ *
+ * Wer den Inhalt setzt, bestimmt die Option 'render_engine'. Ohne sie ist es unter
+ * TCPDF 7 TCPDF selbst (weniger CSS, etwa kein position:absolute), unter TCPDF 6 Dompdf.
+ * Mit 'dompdf' setzt immer Dompdf, und der PDF-Import übernimmt die Seiten in die PDF/A-3.
  *
  * Unterstützte Formate:
  * - ZUGFeRD 2.1/2.2 (DE)
@@ -66,6 +70,20 @@ final class ZugferdWriter implements PDFWriterInterface {
     public const LEVEL_BASIC = 'BASIC';
     public const LEVEL_EN16931 = 'EN 16931';
     public const LEVEL_EXTENDED = 'EXTENDED';
+    public const LEVEL_XRECHNUNG = 'XRECHNUNG';
+    /** ZUGFeRD 1.0 und Order-X; seit ZUGFeRD 2.0 heißt die Stufe EN 16931 */
+    public const LEVEL_COMFORT = 'COMFORT';
+
+    /** Schreibweise ohne Leerzeichen => Stufe, wie sie im XMP steht. */
+    private const array LEVELS = [
+        'MINIMUM' => self::LEVEL_MINIMUM,
+        'BASICWL' => self::LEVEL_BASIC_WL,
+        'BASIC' => self::LEVEL_BASIC,
+        'COMFORT' => self::LEVEL_COMFORT,
+        'EN16931' => self::LEVEL_EN16931,
+        'EXTENDED' => self::LEVEL_EXTENDED,
+        'XRECHNUNG' => self::LEVEL_XRECHNUNG,
+    ];
 
     /** Rendering-Engine */
     public const ENGINE_DOMPDF = 'dompdf';
@@ -120,8 +138,8 @@ final class ZugferdWriter implements PDFWriterInterface {
      * TCPDF-6-Interna zu (u. a. `_out()`), die im TCPDF-7-Rewrite entfallen
      * sind — der Import bricht dann erst zur Laufzeit mit "Call to undefined
      * method setasign\Fpdi\Tcpdf\Fpdi::_out()" ab. Bis FPDI nachzieht, gilt
-     * die Kombination als nicht verfügbar, damit createPdfString() sauber auf
-     * den FPDI-freien TCPDF-Pfad ausweicht statt zu scheitern.
+     * die Kombination als nicht verfügbar; Seiten übernimmt dort die Engine
+     * ({@see isImportAvailable()}).
      *
      * @see https://github.com/Setasign/FPDI — Stand v2.6.8 ohne TCPDF-7-Support
      */
@@ -185,14 +203,19 @@ final class ZugferdWriter implements PDFWriterInterface {
         $this->logDebug('ZUGFeRD PDF created successfully', [
             'path' => $outputPath,
             'size' => strlen($pdfString),
-            'profile' => $options['zugferd_profile'] ?? self::LEVEL_EN16931,
         ]);
 
         return true;
     }
 
     /**
+     * Optionen: 'render_engine' (ENGINE_DOMPDF, ENGINE_TCPDF; Vorgabe siehe Klasse),
+     * 'zugferd_profile' (LEVEL_*; ohne sie die Stufe der Rechnungs-XML, eine unbekannte
+     * Stufe ist ein Fehler), 'invoice_filename', 'attachments', dazu die Optionen der
+     * gewählten Engine.
+     *
      * @param array<string, mixed> $options
+     * @return string|null PDF-Inhalt, null bei Fehler (Grund im Protokoll)
      */
     public function createPdfString(PDFContent $content, array $options = []): ?string {
         if (!$this->isAvailable()) {
@@ -201,26 +224,20 @@ final class ZugferdWriter implements PDFWriterInterface {
         }
 
         $invoiceXml = $content->getMeta('invoice_xml');
-        if ($invoiceXml === null) {
+        if (!is_string($invoiceXml) || trim($invoiceXml) === '') {
             $this->logError('No invoice XML provided for ZUGFeRD PDF');
             return null;
         }
 
-        // Wähle Rendering-Engine
-        $engine = $options['render_engine'] ?? self::ENGINE_DOMPDF;
-
-        // Falls Dompdf gewünscht, prüfe ob auch FPDI verfügbar ist
-        if ($engine === self::ENGINE_DOMPDF) {
-            if (!$this->isDompdfAvailable()) {
-                $this->logDebug('Dompdf not available, falling back to TCPDF');
-                $engine = self::ENGINE_TCPDF;
-            } elseif (!$this->isFpdiAvailable()) {
-                $this->logDebug('FPDI not available for PDF import, falling back to TCPDF');
-                $engine = self::ENGINE_TCPDF;
-            }
+        // Ohne Wunsch bleibt unter TCPDF 7 dessen Satz: Bestehende Belege sähen sonst anders aus.
+        $engine = $options['render_engine'] ?? ($this->isFpdiAvailable() ? self::ENGINE_DOMPDF : self::ENGINE_TCPDF);
+        if ($engine === self::ENGINE_DOMPDF && !($this->isDompdfAvailable() && $this->isImportAvailable())) {
+            $this->logWarning('Dompdf oder der PDF-Import fehlt, TCPDF setzt den Inhalt (weniger CSS)');
+            $engine = self::ENGINE_TCPDF;
         }
 
         try {
+            $options['zugferd_profile'] = $this->conformanceLevel($invoiceXml, $options);
             if ($engine === self::ENGINE_DOMPDF) {
                 return $this->createWithDompdf($content, $invoiceXml, $options);
             } else {
@@ -246,14 +263,23 @@ final class ZugferdWriter implements PDFWriterInterface {
      * Signaturen. Optionen wie bei createPdfString() (zugferd_profile,
      * invoice_filename, attachments), dazu title, author und subject.
      *
+     * Das Ergebnis trägt immer die Kennzeichnung PDF/A-3b, stimmt aber nur, wenn die
+     * Seiten der Quelle PDF/A genügen; nachgeliefert wird nichts. Nicht eingebettete
+     * Schriften, der häufigste Verstoß, stehen als Warnung im Protokoll und in $notes.
+     * Farbräume, Transparenz und Ähnliches prüft nur {@see PDFAComplianceHelper::verify()}
+     * am Ergebnis.
+     *
      * Scheitert der Import am Parser (etwa an kaputten Querverweisen), wird die
      * Datei einmal mit {@see PDFOptimizeHelper::clean()} neu geschrieben und
      * erneut importiert.
      *
      * @param array<string, mixed> $options
+     * @param list<PdfToolNote>|null $notes FontsNotEmbedded, wenn der Quelle Schriften fehlen
+     * @param-out list<PdfToolNote> $notes
      * @return string|null PDF-Inhalt, null bei Fehler (Grund im Protokoll)
      */
-    public function embedIntoPdf(string $sourcePdfPath, string $invoiceXml, array $options = []): ?string {
+    public function embedIntoPdf(string $sourcePdfPath, string $invoiceXml, array $options = [], ?array &$notes = null): ?string {
+        $notes = [];
         if (!$this->isImportAvailable()) {
             $this->logError('Kein PDF-Import verfügbar (tc-lib-pdf aus TCPDF 7 oder FPDI mit TCPDF 6)');
             return null;
@@ -268,7 +294,12 @@ final class ZugferdWriter implements PDFWriterInterface {
         }
 
         try {
-            return $this->importPages($sourcePdfPath, $invoiceXml, $options);
+            $options['zugferd_profile'] = $this->conformanceLevel($invoiceXml, $options);
+
+            $pdf = $this->importPages($sourcePdfPath, $invoiceXml, $options);
+            $notes = $this->fontNotes($sourcePdfPath);
+
+            return $pdf;
         } catch (\Throwable $e) {
             if (!$e instanceof ImportException && !$e instanceof PdfParserException) {
                 $this->logError('ZUGFeRD PDF error: ' . $e->getMessage(), ['exception' => get_class($e), 'path' => $sourcePdfPath]);
@@ -288,7 +319,10 @@ final class ZugferdWriter implements PDFWriterInterface {
                 return null;
             }
 
-            return $this->importPages($cleaned, $invoiceXml, $options);
+            $pdf = $this->importPages($cleaned, $invoiceXml, $options);
+            $notes = $this->fontNotes($cleaned);
+
+            return $pdf;
         } catch (\Throwable $e) {
             $this->logError('ZUGFeRD PDF error nach Bereinigung: ' . $e->getMessage(), ['exception' => get_class($e), 'path' => $sourcePdfPath]);
             return null;
@@ -298,29 +332,99 @@ final class ZugferdWriter implements PDFWriterInterface {
     }
 
     /**
-     * @param array<string, mixed> $options
+     * Fehlende Schriften der Quelle machen die Kennzeichnung als PDF/A-3 unzutreffend.
+     *
+     * @return list<PdfToolNote>
      */
-    private function importPages(string $sourcePdf, string $invoiceXml, array $options): string {
-        // Die Engine schreibt die Factur-X-Angaben ins XMP; FPDI bleibt für TCPDF 6.
-        if ($this->isEngineImportAvailable()) {
-            return $this->importWithEngine($sourcePdf, $invoiceXml, $options);
+    private function fontNotes(string $sourcePdf): array {
+        $fonts = PDFAComplianceHelper::unembeddedFonts($sourcePdf);
+        if ($fonts === null) {
+            $this->logInfo('Schriften der Quelle nicht prüfbar, die Kennzeichnung als PDF/A-3 ist ungeprüft', ['path' => $sourcePdf]);
+            return [];
         }
+        if ($fonts === []) {
+            return [];
+        }
+        $this->logWarning('Schriften der Quelle sind nicht eingebettet, das Ergebnis ist trotz Kennzeichnung kein gültiges PDF/A-3', ['path' => $sourcePdf, 'fonts' => $fonts]);
 
-        return $this->importAndEmbedXml($sourcePdf, null, $invoiceXml, $options, annotate: false);
+        return [PdfToolNote::FontsNotEmbedded];
     }
 
     /**
-     * Erstellt ZUGFeRD PDF mit Dompdf für HTML-Rendering und FPDI/TCPDF für PDF/A-3.
+     * Stufe für XMP und Stichwörter: 'zugferd_profile', sonst die der Rechnungs-XML.
      *
-     * Workflow:
-     * 1. Dompdf rendert HTML zu PDF (bessere CSS-Unterstützung)
-     * 2. FPDI importiert das PDF
-     * 3. TCPDF fügt XML-Attachment hinzu
+     * @param array<string, mixed> $options
+     * @throws InvalidArgumentException bei unbekannter Stufe: Ohne gültige fehlten die
+     *                                  Factur-X-Angaben im XMP, Prüfer fänden keine E-Rechnung
+     */
+    private function conformanceLevel(string $invoiceXml, array $options): string {
+        $fromXml = $this->levelOfInvoice($invoiceXml, $this->resolveInvoiceFilename($options));
+        $given = $options['zugferd_profile'] ?? null;
+        if ($given === null) {
+            if ($fromXml === null) {
+                $this->logWarning('Konformitätsstufe nicht aus der Rechnungs-XML ablesbar, es gilt ' . self::LEVEL_EN16931);
+            }
+
+            return $fromXml ?? self::LEVEL_EN16931;
+        }
+
+        $level = is_string($given) ? self::LEVELS[str_replace(' ', '', strtoupper($given))] ?? null : null;
+        if ($level === null) {
+            throw new InvalidArgumentException('Unbekannte Konformitätsstufe in zugferd_profile, möglich sind: ' . implode(', ', self::LEVELS));
+        }
+
+        // XRechnung ist eine Ausprägung von EN 16931, COMFORT deren früherer Name
+        $core = static fn (string $name): string => in_array($name, [self::LEVEL_XRECHNUNG, self::LEVEL_COMFORT], true) ? self::LEVEL_EN16931 : $name;
+        if ($fromXml !== null && $core($fromXml) !== $core($level)) {
+            $this->logWarning('zugferd_profile weicht von der Stufe der Rechnungs-XML ab', ['zugferd_profile' => $level, 'xml' => $fromXml]);
+        }
+
+        return $level;
+    }
+
+    /**
+     * Stufe aus der Kennung im GuidelineSpecifiedDocumentContextParameter, null, wenn sie
+     * fehlt oder unbekannt ist. Eine XRechnung nennt ZUGFeRD nur unter ihrem eigenen
+     * Dateinamen XRECHNUNG, als factur-x.xml gilt sie als EN 16931.
+     */
+    private function levelOfInvoice(string $invoiceXml, string $filename): ?string {
+        try {
+            $guideline = XmlHelper::xpathFirst($invoiceXml, '//*[local-name()="GuidelineSpecifiedDocumentContextParameter"]/*[local-name()="ID"]');
+        } catch (InvalidArgumentException) {
+            return null;
+        }
+        $guideline = strtolower(trim($guideline ?? ''));
+
+        return match (true) {
+            str_contains($guideline, ':xrechnung') => strtolower($filename) === 'xrechnung.xml' ? self::LEVEL_XRECHNUNG : self::LEVEL_EN16931,
+            $guideline === 'urn:cen.eu:en16931:2017' => self::LEVEL_EN16931,
+            preg_match('/:(minimum|basicwl|basic|comfort|extended)$/', $guideline, $m) === 1 => self::LEVELS[strtoupper($m[1])],
+            default => null,
+        };
+    }
+
+    /**
+     * Übernimmt die Seiten einer PDF und bettet die Rechnung ein.
+     *
+     * @param PDFContent|null $content Inhalt, aus dem die Quelle gesetzt wurde (Metadaten); null bei einer fremden PDF
+     * @param array<string, mixed> $options
+     */
+    private function importPages(string $sourcePdf, string $invoiceXml, array $options, ?PDFContent $content = null): string {
+        // Die Engine schreibt die Factur-X-Angaben ins XMP; FPDI bleibt für TCPDF 6.
+        if ($this->isEngineImportAvailable()) {
+            return $this->importWithEngine($sourcePdf, $invoiceXml, $options, $content);
+        }
+
+        return $this->importAndEmbedXml($sourcePdf, $content, $invoiceXml, $options, annotate: $content !== null);
+    }
+
+    /**
+     * Setzt das HTML mit Dompdf (bessere CSS-Unterstützung) und übernimmt die Seiten
+     * in eine PDF/A-3 mit der Rechnungs-XML.
      *
      * @param array<string, mixed> $options
      */
     private function createWithDompdf(PDFContent $content, string $invoiceXml, array $options): string {
-        // Schritt 1: HTML mit Dompdf zu PDF rendern
         $dompdf = $this->createDompdfInstance($options);
 
         $html = $content->getAsHtml();
@@ -332,8 +436,10 @@ final class ZugferdWriter implements PDFWriterInterface {
         $tempPdf = File::createTemp((string) $dompdf->output(), 'zugferd_dompdf_', 'pdf');
 
         try {
-            // Schritt 2: Mit FPDI das PDF importieren und mit TCPDF XML einbetten
-            return $this->importAndEmbedXml($tempPdf, $content, $invoiceXml, $options, annotate: true);
+            $pdf = $this->importPages($tempPdf, $invoiceXml, $options, $content);
+            $this->fontNotes($tempPdf);
+
+            return $pdf;
         } finally {
             File::tryDelete($tempPdf);
         }
@@ -350,7 +456,6 @@ final class ZugferdWriter implements PDFWriterInterface {
         $pdf = new Fpdi('P', 'mm', 'A4', true, 'UTF-8', false, 3);
 
         // Metadaten setzen
-        $profile = $options['zugferd_profile'] ?? self::LEVEL_EN16931;
 
         [$title, $author, $subject] = $this->metadata($content, $options);
         if ($title !== null) {
@@ -364,7 +469,7 @@ final class ZugferdWriter implements PDFWriterInterface {
         }
 
         $pdf->SetCreator('PHP PDF Toolkit - ZUGFeRD ' . self::ZUGFERD_VERSION);
-        $pdf->SetKeywords('ZUGFeRD, Factur-X, E-Rechnung, ' . $profile);
+        $pdf->SetKeywords('ZUGFeRD, Factur-X, E-Rechnung, ' . $options['zugferd_profile']);
 
         $pdf->setPrintHeader(false);
         $pdf->setPrintFooter(false);
@@ -392,12 +497,12 @@ final class ZugferdWriter implements PDFWriterInterface {
      *
      * @param array<string, mixed> $options
      */
-    private function importWithEngine(string $sourcePdf, string $invoiceXml, array $options): string {
+    private function importWithEngine(string $sourcePdf, string $invoiceXml, array $options, ?PDFContent $content): string {
         // Die Engine liest selbst nur das ICC-Profil des PDF/A-Modus; die Quelle öffnet der Import ohne Pfadliste.
         $engineDir = dirname((string) (new \ReflectionClass(TcpdfEngine::class))->getFileName());
         $pdf = new TcpdfEngine('mm', true, false, true, 'pdfa3b', null, ['allowedPaths' => [$engineDir, Platform::getTempDirectory()]]);
 
-        [$title, $author, $subject] = $this->metadata(null, $options);
+        [$title, $author, $subject] = $this->metadata($content, $options);
         if ($title !== null) {
             $pdf->setTitle($title);
         }
@@ -408,7 +513,7 @@ final class ZugferdWriter implements PDFWriterInterface {
             $pdf->setSubject($subject);
         }
         $pdf->setCreator('PHP PDF Toolkit - ZUGFeRD ' . self::ZUGFERD_VERSION);
-        $pdf->setKeywords('ZUGFeRD, Factur-X, E-Rechnung, ' . (string) ($options['zugferd_profile'] ?? self::LEVEL_EN16931));
+        $pdf->setKeywords('ZUGFeRD, Factur-X, E-Rechnung, ' . $options['zugferd_profile']);
 
         $source = $pdf->setImportSourceFile($sourcePdf);
         $pageCount = $pdf->getSourcePageCount($source);
@@ -416,21 +521,7 @@ final class ZugferdWriter implements PDFWriterInterface {
             $pdf->addPageFromImport($source, $pageNo);
         }
 
-        $filename = $this->resolveInvoiceFilename($options);
-        [$before, $after] = $this->attachmentsAroundInvoice($options['attachments'] ?? [], $filename);
-        foreach ($before as $attachment) {
-            if (!$this->embedFileInEngine($pdf, $attachment)) {
-                throw new RuntimeException("Anhang {$attachment['name']} ließ sich nicht einbetten");
-            }
-        }
-        if (!$this->embedInvoiceInEngine($pdf, $filename, $invoiceXml, $options)) {
-            throw new RuntimeException('Rechnungs-XML ließ sich nicht einbetten');
-        }
-        foreach ($after as $attachment) {
-            if (!$this->embedFileInEngine($pdf, $attachment)) {
-                throw new RuntimeException("Anhang {$attachment['name']} ließ sich nicht einbetten");
-            }
-        }
+        $this->embedFilesInEngine($pdf, $invoiceXml, $options);
 
         return PDFXrefHelper::rebuild($pdf->getOutPDFString());
     }
@@ -521,7 +612,6 @@ final class ZugferdWriter implements PDFWriterInterface {
         $pdf = new TCPDF($orientation, $unit, $format, true, 'UTF-8', false, 3);
 
         // Metadaten setzen
-        $profile = $options['zugferd_profile'] ?? self::LEVEL_EN16931;
 
         if ($title = $content->getTitle()) {
             $pdf->SetTitle($title);
@@ -534,7 +624,7 @@ final class ZugferdWriter implements PDFWriterInterface {
         }
 
         $pdf->SetCreator('PHP PDF Toolkit - ZUGFeRD ' . self::ZUGFERD_VERSION);
-        $pdf->SetKeywords('ZUGFeRD, Factur-X, E-Rechnung, ' . $profile);
+        $pdf->SetKeywords('ZUGFeRD, Factur-X, E-Rechnung, ' . $options['zugferd_profile']);
 
         // Ränder setzen
         $margins = $options['margins'] ?? ['left' => 15, 'top' => 15, 'right' => 15, 'bottom' => 15];
@@ -567,31 +657,19 @@ final class ZugferdWriter implements PDFWriterInterface {
         $filename = $this->resolveInvoiceFilename($options);
         $engine = $this->engineOf($pdf);
 
-        // TCPDF 7 wird bewusst über die Engine bedient statt über den
-        // EmbedFileFromString()-Shim: dieser reicht die Argumente vertauscht an
-        // addContentAsEmbeddedFile(string $file, string $content) weiter
-        // (Stand 7.0.4), wodurch das komplette XML als *Dateiname* im Katalog
-        // landet und Leser wie pdfdetach die Rechnung nicht mehr unter
-        // 'factur-x.xml' finden.
-        //
-        // Der direkte Weg erlaubt zugleich die von ZUGFeRD/Factur-X geforderten
-        // Metadaten: MIME text/xml und AFRelationship 'Alternative' (der Shim
-        // setzt 'Source').
-        [$before, $after] = $this->attachmentsAroundInvoice($options['attachments'] ?? [], $filename);
-        foreach ($before as $attachment) {
-            if ($engine === null || !$this->embedFileInEngine($engine, $attachment)) {
-                $pdf->EmbedFileFromString($attachment['name'], $attachment['content']);
+        if ($engine !== null) {
+            $this->embedFilesInEngine($engine, $xml, $options);
+        } elseif ($this->isFpdiAvailable()) {
+            // TCPDF 6
+            $this->logWarning('TCPDF 6 schreibt keine Factur-X-Angaben ins XMP, Prüfer erkennen die Rechnung womöglich nicht', ['filename' => $filename]);
+            [$before, $after] = $this->attachmentsAroundInvoice($options['attachments'] ?? [], $filename);
+            foreach ([...$before, ['name' => $filename, 'content' => $xml], ...$after] as $file) {
+                $pdf->EmbedFileFromString($file['name'], $file['content']);
             }
-        }
-
-        if ($engine === null || !$this->embedInvoiceInEngine($engine, $filename, $xml, $options)) {
-            $pdf->EmbedFileFromString($filename, $xml);
-        }
-
-        foreach ($after as $attachment) {
-            if ($engine === null || !$this->embedFileInEngine($engine, $attachment)) {
-                $pdf->EmbedFileFromString($attachment['name'], $attachment['content']);
-            }
+        } else {
+            // EmbedFileFromString() von TCPDF 7 vertauscht Name und Inhalt (Stand 7.1.2): Die ganze
+            // XML stünde als Dateiname im Katalog, unter 'factur-x.xml' fände sie niemand.
+            throw new RuntimeException('Die Engine von TCPDF 7 ist nicht erreichbar, die Rechnungs-XML lässt sich nicht einbetten');
         }
 
         if (!$annotate) {
@@ -718,8 +796,8 @@ final class ZugferdWriter implements PDFWriterInterface {
     /**
      * Die tc-lib-pdf-Engine unter TCPDF 7, null unter TCPDF 6.
      *
-     * engine() ist protected, daher Reflection. Schlägt der Zugriff fehl
-     * (TCPDF 6, umbenannte Methode), nutzt der Aufrufer EmbedFileFromString().
+     * engine() ist protected, daher Reflection. null heißt auch, dass eine neue
+     * TCPDF-7-Fassung die Methode umbenannt hat; {@see embedInvoiceXml()} trennt beides.
      */
     private function engineOf(TCPDF|Fpdi $pdf): ?object {
         // PHPStan analysiert gegen die gerade installierte TCPDF-Version und
@@ -739,39 +817,46 @@ final class ZugferdWriter implements PDFWriterInterface {
 
             return is_object($engine) ? $engine : null;
         } catch (\Throwable $e) {
-            $this->logDebug('Engine nicht erreichbar, nutze EmbedFileFromString: ' . $e->getMessage());
+            $this->logWarning('Engine von TCPDF 7 nicht erreichbar: ' . $e->getMessage());
             return null;
+        }
+    }
+
+    /**
+     * Bettet Rechnung und Anhänge über die Engine von TCPDF 7 ein. Nur dieser Weg trägt
+     * MIME-Typ, AFRelationship und die Factur-X-Angaben im XMP.
+     *
+     * @param array<string, mixed> $options
+     * @throws RuntimeException wenn sich eine Datei nicht einbetten lässt
+     */
+    private function embedFilesInEngine(object $engine, string $invoiceXml, array $options): void {
+        $filename = $this->resolveInvoiceFilename($options);
+        [$before, $after] = $this->attachmentsAroundInvoice($options['attachments'] ?? [], $filename);
+        foreach ($before as $attachment) {
+            $this->embedFileInEngine($engine, $attachment);
+        }
+        $this->embedInvoiceInEngine($engine, $filename, $invoiceXml, $options);
+        foreach ($after as $attachment) {
+            $this->embedFileInEngine($engine, $attachment);
         }
     }
 
     /**
      * Bettet die Rechnungs-XML in der Engine ein: MIME text/xml, AFRelationship
      * 'Alternative'. setFacturX() schreibt dazu die Factur-X/ZUGFeRD-Erweiterung
-     * ins XMP (Dateiname, Version, Konformitätsstufe aus 'zugferd_profile');
-     * eine Stufe, die die Engine nicht kennt, bettet die Datei ohne diese Angaben ein.
+     * ins XMP (Dateiname, Version, Konformitätsstufe aus 'zugferd_profile').
      *
      * @param array<string, mixed> $options
      */
-    private function embedInvoiceInEngine(object $engine, string $filename, string $xml, array $options): bool {
+    private function embedInvoiceInEngine(object $engine, string $filename, string $xml, array $options): void {
         if (method_exists($engine, 'setFacturX')) {
-            try {
-                $engine->setFacturX(
-                    $xml,
-                    self::HYBRID_PROFILES[$filename] ?? 'facturx',
-                    (string) ($options['zugferd_profile'] ?? self::LEVEL_EN16931),
-                    '',
-                    $filename,
-                    '',
-                    self::INVOICE_DESCRIPTION
-                );
+            $engine->setFacturX($xml, self::HYBRID_PROFILES[$filename] ?? 'facturx', $options['zugferd_profile'], '', $filename, '', self::INVOICE_DESCRIPTION);
 
-                return true;
-            } catch (\Throwable $e) {
-                $this->logWarning('Factur-X-Angaben im XMP nicht möglich, bette die Rechnung ohne sie ein: ' . $e->getMessage(), ['filename' => $filename]);
-            }
+            return;
         }
 
-        return $this->embedFileInEngine($engine, [
+        $this->logWarning('Diese tc-lib-pdf schreibt keine Factur-X-Angaben ins XMP, Prüfer erkennen die Rechnung womöglich nicht', ['filename' => $filename]);
+        $this->embedFileInEngine($engine, [
             'name' => $filename,
             'content' => $xml,
             'mime' => 'text/xml',
@@ -782,19 +867,17 @@ final class ZugferdWriter implements PDFWriterInterface {
 
     /**
      * @param array{name: string, content: string, mime: string, relationship: string, description: string} $file
+     * @throws RuntimeException wenn sich die Datei nicht einbetten lässt
      */
-    private function embedFileInEngine(object $engine, array $file): bool {
+    private function embedFileInEngine(object $engine, array $file): void {
         if (!method_exists($engine, 'addContentAsEmbeddedFile')) {
-            return false;
+            throw new RuntimeException('Diese tc-lib-pdf bettet keine Dateien ein');
         }
 
         try {
             $engine->addContentAsEmbeddedFile($file['name'], $file['content'], $file['mime'], $file['relationship'], $file['description']);
-
-            return true;
-        } catch (\Throwable $e) {
-            $this->logDebug('Engine-Einbettung nicht möglich: ' . $e->getMessage(), ['name' => $file['name']]);
-            return false;
+        } catch (Throwable $e) {
+            throw new RuntimeException("Datei {$file['name']} ließ sich nicht einbetten: " . $e->getMessage(), 0, $e);
         }
     }
 

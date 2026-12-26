@@ -441,7 +441,7 @@ final class PDFReaderRegistry {
         }
 
         if ($bestResult !== null) {
-            $this->logInfo("Best OCR result: {$bestResult->reader->value} with score " . round($bestScore, 2));
+            $this->logInfo("Best OCR result: {$bestResult->reader?->value} with score " . round($bestScore, 2));
         }
 
         return $bestResult;
@@ -927,6 +927,28 @@ final class PDFReaderRegistry {
             sourcePath: $pdfPath,
             alternatives: $alternatives
         );
+    }
+
+    /**
+     * Gibt Informationen über alle Reader zurück, auch über die, deren Werkzeug fehlt.
+     *
+     * @return list<array{type: PDFReaderType, name: string, priority: int, available: bool, supportsTextPdfs: bool, supportsScannedPdfs: bool}>
+     */
+    public function getReaderInfo(): array {
+        $info = [];
+
+        foreach ($this->readerClasses as $className) {
+            $info[] = [
+                'type' => $className::getType(),
+                'name' => $className::getType()->value,
+                'priority' => $className::getPriority(),
+                'available' => $this->getReaderInstance($className) !== null,
+                'supportsTextPdfs' => $className::supportsTextPdfs(),
+                'supportsScannedPdfs' => $className::supportsScannedPdfs(),
+            ];
+        }
+
+        return $info;
     }
 
     /**

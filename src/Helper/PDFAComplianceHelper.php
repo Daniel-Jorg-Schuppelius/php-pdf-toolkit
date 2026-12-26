@@ -53,6 +53,7 @@ final class PDFAComplianceHelper {
     private const PDFCRAFT_LEVELS = ['2b', '3b'];
     private const EXECUTABLE_VERAPDF = 'verapdf';
     private const EXECUTABLE_PDFCRAFT = 'pdfcraft-run';
+    private const EXECUTABLE_PDFFONTS = 'pdffonts';
     private const MAX_FAILURES_DISPLAYED = 50;
     private const TIMEOUT_VERAPDF = ToolTimeout::VERAPDF;
     private const TIMEOUT_PDFCRAFT = ToolTimeout::PDFCRAFT;
@@ -140,6 +141,36 @@ final class PDFAComplianceHelper {
         $level = $part . ($conformance ?? '');
 
         return in_array($level, self::LEVELS, true) ? $level : null;
+    }
+
+    /**
+     * Schriften, die in der Datei nicht eingebettet sind: der häufigste Verstoß gegen
+     * PDF/A und ohne Prüfer erkennbar. Eine Schrift, die nur unsichtbaren Text setzt
+     * (Textebene einer OCR), dürfte fehlen, wird aber mitgenannt.
+     *
+     * @return list<string>|null Namen ohne Doppelte; null, wenn pdffonts fehlt oder scheitert
+     */
+    public static function unembeddedFonts(string $pdfPath): ?array {
+        $command = self::toolAvailable(self::EXECUTABLE_PDFFONTS) ? Config::getInstance()->commandArguments(self::EXECUTABLE_PDFFONTS, ['[PDF-FILE]' => $pdfPath]) : null;
+        if ($command === null) {
+            return null;
+        }
+        $result = Shell::run($command, ToolTimeout::forSize($pdfPath));
+        if ($result->exitCode !== 0) {
+            self::logInfo('pdffonts fehlgeschlagen', ['path' => $pdfPath, 'exitCode' => $result->exitCode, 'stderr' => self::tail($result->errorOutput)]);
+
+            return null;
+        }
+
+        // Spalten: name, type, encoding, emb, sub, uni, object ID; der Name darf Leerzeichen tragen
+        $names = [];
+        foreach (explode("\n", $result->output) as $line) {
+            if (preg_match('/^(\S.*?)\s+(?:Type [013]|TrueType|CID|unknown).*\sno\s+(?:yes|no)\s+(?:yes|no)\s+(?:\d+\s+\d+|\[none\])\s*$/', $line, $m) === 1) {
+                $names[] = $m[1];
+            }
+        }
+
+        return array_values(array_unique($names));
     }
 
     /**
@@ -323,7 +354,7 @@ final class PDFAComplianceHelper {
     }
 
     private static function verifyWithVeraPdf(string $pdfPath, string $level, ?string $declared): ?PdfAComplianceResult {
-        $command = self::commandArguments(self::EXECUTABLE_VERAPDF, [
+        $command = Config::getInstance()->commandArguments(self::EXECUTABLE_VERAPDF, [
             '[FLAVOUR]' => $level,
             '[MAX-FAILURES]' => (string) self::MAX_FAILURES_DISPLAYED,
             '[INPUT]' => $pdfPath,
@@ -378,7 +409,7 @@ final class PDFAComplianceHelper {
                 ['tool' => 'pdfa_verify', 'args' => ['doc' => 1, 'level' => $level]],
             ], JSON_UNESCAPED_SLASHES));
 
-            $command = self::commandArguments(self::EXECUTABLE_PDFCRAFT, [
+            $command = Config::getInstance()->commandArguments(self::EXECUTABLE_PDFCRAFT, [
                 '[SCRIPT]' => $script,
                 '[ROOT]' => dirname($realPath),
             ]);
@@ -409,31 +440,6 @@ final class PDFAComplianceHelper {
         } finally {
             Folder::delete($workDir, true);
         }
-    }
-
-    /**
-     * Programm und Argumente aus der Konfiguration, Platzhalter ersetzt - als
-     * Liste für {@see Shell::run()}, damit eine Zeitgrenze gilt und nichts
-     * durch eine Shell läuft.
-     *
-     * @param array<string, string> $replacements
-     * @return list<string>|null
-     */
-    private static function commandArguments(string $executable, array $replacements): ?array {
-        $config = Config::getExecutable($executable);
-        $path = $config['path'] ?? null;
-        if (!is_string($path) || $path === '') {
-            self::logError('Werkzeug ist nicht konfiguriert', ['executable' => $executable]);
-
-            return null;
-        }
-        $arguments = [$path];
-        foreach ((array) ($config['arguments'] ?? []) as $argument) {
-            $argument = (string) $argument;
-            $arguments[] = $replacements[$argument] ?? strtr($argument, $replacements);
-        }
-
-        return $arguments;
     }
 
     private static function toolAvailable(string $executable): bool {

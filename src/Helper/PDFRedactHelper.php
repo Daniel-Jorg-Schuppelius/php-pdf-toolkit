@@ -453,15 +453,12 @@ final class PDFRedactHelper {
                 '[INPUT]' => $inputPath,
                 '[OUTPUT]' => $outputPath,
                 '[DATA-FILE]' => $dataFile,
-            ]);
+            ], written: $written);
             $report = self::readReport($reportFile);
         } finally {
             Folder::delete($dir, true);
         }
-        if ($count === null || !File::exists($outputPath)) {
-            if ($report['rejected'] !== '' && File::exists($outputPath)) {
-                File::delete($outputPath);
-            }
+        if ($count === null || !$written) {
             return null;
         }
         $report['rejected'] = '';

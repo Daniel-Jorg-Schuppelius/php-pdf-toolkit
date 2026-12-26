@@ -91,8 +91,8 @@ final class PDFMetadataHelper {
             '[OUTPUT]' => $outputPath,
             '[MODE]' => $mode,
             '[DATA-FILE]' => $dataFile,
-        ]);
-        if ($pages === null || !File::exists($outputPath)) {
+        ], written: $written);
+        if ($pages === null || !$written) {
             return false;
         }
 

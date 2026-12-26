@@ -53,6 +53,8 @@ final readonly class PDFDocument {
 
     /**
      * Prüft ob die Extraktion erfolgreich war.
+     *
+     * @phpstan-assert-if-true !null $this->text
      */
     public function hasText(): bool {
         return $this->text !== null && trim($this->text) !== '';

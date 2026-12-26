@@ -557,8 +557,8 @@ final class TextQualityAnalyzer {
         // Zeilenumbrüche beibehalten. Damit wird die Layout-Formatierung von
         // pdftotext entfernt, aber echte Encoding-Fehler (z.B. "f r" statt "für")
         // bleiben als einzelne Leerzeichen erhalten.
-        $normalizedText = preg_replace('/[^\S\n]+/', ' ', $text);
-        $normalizedText = preg_replace('/^ | $/m', '', $normalizedText);
+        $normalizedText = preg_replace('/[^\S\n]+/', ' ', $text) ?? $text;
+        $normalizedText = preg_replace('/^ | $/m', '', $normalizedText) ?? $normalizedText;
 
         // Muster für fehlende Zeichen: einzelner Buchstabe umgeben von Leerzeichen
         // innerhalb eines Wortkontexts (z.B. "Vermögens" -> "Verm gens")

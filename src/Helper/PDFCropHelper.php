@@ -13,7 +13,7 @@ declare(strict_types=1);
 namespace PDFToolkit\Helper;
 
 use CommonToolkit\Helper\Data\NumberHelper;
-use CommonToolkit\Helper\FileSystem\{File, Folder};
+use CommonToolkit\Helper\FileSystem\File;
 use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Config\Config;
 use PDFToolkit\Enums\PdfToolNote;
@@ -86,33 +86,14 @@ final class PDFCropHelper {
         $firstPage = $page > 0 ? sprintf('-dFirstPage=%d', $page) : '';
         $lastPage = $page > 0 ? sprintf('-dLastPage=%d', $page) : '';
 
-        $output = [];
-        $returnCode = 0;
-        $ok = ConfinedTool::execute('gs-crop', [
+        $written = self::writeWithGhostscript('gs-crop', $inputPath, $outputPath, [
             '[WIDTH]' => NumberHelper::toUSFormat($width),
             '[HEIGHT]' => NumberHelper::toUSFormat($height),
             '[FIRST-PAGE]' => $firstPage,
             '[LAST-PAGE]' => $lastPage,
-            '[OUTPUT]' => $outputPath,
             '[POSTSCRIPT]' => $postscript,
-            '[INPUT]' => $inputPath,
-        ], $output, $returnCode, ToolTimeout::forSize($inputPath));
-
-        if ($ok === null) {
-            self::logError('Konnte gs-crop Befehl nicht erstellen');
-            return false;
-        }
-
-        if (!$ok || $returnCode !== 0) {
-            self::logError('Ghostscript-Cropping fehlgeschlagen', [
-                'returnCode' => $returnCode,
-                'output' => implode("\n", $output),
-            ]);
-            return false;
-        }
-
-        if (!File::exists($outputPath)) {
-            self::logError('Cropped PDF wurde nicht erstellt', ['path' => $outputPath]);
+        ]);
+        if (!$written) {
             return false;
         }
 
@@ -123,6 +104,33 @@ final class PDFCropHelper {
         ]);
 
         return true;
+    }
+
+    /**
+     * Ghostscript-Lauf, der eine PDF schreibt; scheitert er, bleibt das Ziel unberührt.
+     *
+     * @param array<string, string|list<string>> $replacements Platzhalter außer [INPUT] und [OUTPUT]
+     */
+    private static function writeWithGhostscript(string $executable, string $inputPath, string $outputPath, array $replacements): bool {
+        return StagedOutput::write($outputPath, static function (string $work) use ($executable, $inputPath, $replacements): bool {
+            $output = [];
+            $returnCode = 0;
+            $ok = ConfinedTool::execute($executable, ['[INPUT]' => $inputPath, '[OUTPUT]' => $work] + $replacements, $output, $returnCode, ToolTimeout::forSize($inputPath));
+            if ($ok === null) {
+                self::logError("Konnte {$executable} Befehl nicht erstellen");
+                return false;
+            }
+            if (!$ok || $returnCode !== 0) {
+                self::logError('Ghostscript fehlgeschlagen', [
+                    'executable' => $executable,
+                    'returnCode' => $returnCode,
+                    'output' => implode("\n", $output),
+                ]);
+                return false;
+            }
+
+            return true;
+        });
     }
 
     /**
@@ -408,31 +416,12 @@ final class PDFCropHelper {
             return false;
         }
 
-        $output = [];
-        $returnCode = 0;
-        $ok = ConfinedTool::execute('gs-resize', [
+        $written = self::writeWithGhostscript('gs-resize', $inputPath, $outputPath, [
             '[WIDTH]' => NumberHelper::toUSFormat($widthPt),
             '[HEIGHT]' => NumberHelper::toUSFormat($heightPt),
             '[IMAGE-FILTERS]' => $lossless ? self::LOSSLESS_IMAGES : '',
-            '[OUTPUT]' => $outputPath,
-            '[INPUT]' => $inputPath,
-        ], $output, $returnCode, ToolTimeout::forSize($inputPath));
-
-        if ($ok === null) {
-            self::logError('Konnte gs-resize Befehl nicht erstellen');
-            return false;
-        }
-
-        if (!$ok || $returnCode !== 0) {
-            self::logError('Ghostscript-Resize fehlgeschlagen', [
-                'returnCode' => $returnCode,
-                'output' => implode("\n", $output),
-            ]);
-            return false;
-        }
-
-        if (!File::exists($outputPath)) {
-            self::logError('Resized PDF wurde nicht erstellt', ['path' => $outputPath]);
+        ]);
+        if (!$written) {
             return false;
         }
 
@@ -563,12 +552,12 @@ final class PDFCropHelper {
         array $margins = [],
         ?array &$notes = null
     ): ?int {
-        $pages = self::runGridSplit($inputPath, $outputPath, $rows, $columns, $firstPage, $lastPage, $margins, false, $notes);
+        $pages = self::runGridSplit($inputPath, $outputPath, $rows, $columns, $firstPage, $lastPage, $margins, false, $notes, $written);
         if ($pages === null) {
             return null;
         }
 
-        if (!File::exists($outputPath)) {
+        if (!$written) {
             self::logError('Zerlegte PDF wurde nicht erstellt', ['path' => $outputPath]);
             return null;
         }
@@ -609,33 +598,13 @@ final class PDFCropHelper {
         array $margins = [],
         ?array &$notes = null
     ): array {
-        Folder::create($outputDir);
-        $pattern = '[0-9][0-9][0-9][0-9][0-9][0-9].pdf';
-        $older = Folder::findByPattern($outputDir, $pattern);
-
-        $pages = self::runGridSplit($inputPath, $outputDir, $rows, $columns, $firstPage, $lastPage, $margins, true, $notes);
-        if ($pages === null) {
-            // Ein halber Satz Teile soll nicht als Ergebnis liegen bleiben
-            foreach (array_diff(Folder::findByPattern($outputDir, $pattern), $older) as $part) {
-                File::delete($part);
-            }
-            return [];
-        }
+        $notes = [];
 
         // Das Skript nummeriert sechsstellig mit führenden Nullen - die
         // Sortierung nach Namen ist die Ergebnisreihenfolge
-        $files = Folder::findByPattern($outputDir, $pattern);
-        sort($files, SORT_STRING);
-
-        if (count($files) !== $pages) {
-            self::logError('Zerlegung hat nicht alle Teile geschrieben', [
-                'expected' => $pages,
-                'written' => count($files),
-            ]);
-            return [];
-        }
-
-        return $files;
+        return StagedOutput::writeFiles($outputDir, static function (string $work) use ($inputPath, $rows, $columns, $firstPage, $lastPage, $margins, &$notes): ?int {
+            return self::runGridSplit($inputPath, $work, $rows, $columns, $firstPage, $lastPage, $margins, true, $notes);
+        });
     }
 
     /**
@@ -644,6 +613,8 @@ final class PDFCropHelper {
      * @param array<float> $margins
      * @param list<PdfToolNote>|null $notes
      * @param-out list<PdfToolNote> $notes
+     * @param bool|null $written siehe {@see PDFPageHelper::runScript()}
+     * @param-out bool $written
      * @return int|null Seitenzahl des Ergebnisses laut Skript, null bei Fehler
      */
     private static function runGridSplit(
@@ -655,9 +626,11 @@ final class PDFCropHelper {
         int $lastPage,
         array $margins,
         bool $separate,
-        ?array &$notes
+        ?array &$notes,
+        ?bool &$written = null
     ): ?int {
         $notes = [];
+        $written = false;
         if ($rows < 1 || $columns < 1) {
             self::logError('Zeilen und Spalten müssen mindestens 1 sein', ['rows' => $rows, 'columns' => $columns]);
             return null;
@@ -689,7 +662,7 @@ final class PDFCropHelper {
             '[MARGIN-BOTTOM]' => NumberHelper::toUSFormat(max(0.0, (float) $mBottom)),
             '[MARGIN-LEFT]' => NumberHelper::toUSFormat(max(0.0, (float) $mLeft)),
             '[LAYOUT]' => $separate ? 'separate' : 'single',
-        ], notes: $notes);
+        ], notes: $notes, written: $written);
         if ($pages === null) {
             return null;
         }
@@ -727,8 +700,8 @@ final class PDFCropHelper {
             self::logError('Ungültige PDF-Datei', ['path' => $inputPath]);
             return null;
         }
-        $pages = PDFPageHelper::runScript('mutool-page-cut', 'page-cut.js', ['[INPUT]' => $inputPath, '[OUTPUT]' => $outputPath], notes: $notes);
-        if ($pages === null || !File::exists($outputPath)) {
+        $pages = PDFPageHelper::runScript('mutool-page-cut', 'page-cut.js', ['[INPUT]' => $inputPath, '[OUTPUT]' => $outputPath], notes: $notes, written: $written);
+        if ($pages === null || !$written) {
             return null;
         }
         self::logInfo('Abgeschnittenen Inhalt entfernt', ['input' => $inputPath, 'pages' => $pages]);

@@ -104,6 +104,26 @@ final class PDFOcrHelper {
     public static function makeSearchable(string $inputPath, string $outputPath, bool $forceOcr = false, string $language = self::DEFAULT_LANGUAGE, ?int $psm = null, ?string $sidecarPath = null, ?array &$messages = null, ?array $pages = null, ?array &$skippedPages = null): bool {
         $messages = [];
         $skippedPages = null;
+        $done = false;
+        $written = StagedOutput::write($outputPath, static function (string $work) use ($inputPath, $forceOcr, $language, $psm, $sidecarPath, &$messages, $pages, &$skippedPages, &$done): bool {
+            return $done = self::recognize($inputPath, $work, $forceOcr, $language, $psm, $sidecarPath, $messages, $pages, $skippedPages);
+        });
+        if ($done && !$written) {
+            $messages = ['Ausgabe ließ sich nicht schreiben'];
+            $skippedPages = null;
+        }
+
+        return $written;
+    }
+
+    /**
+     * {@see makeSearchable()} mit einer Arbeitsdatei als Ausgabe
+     *
+     * @param list<string> $messages
+     * @param list<int>|null $pages
+     * @param list<int>|null $skippedPages
+     */
+    private static function recognize(string $inputPath, string $outputPath, bool $forceOcr, string $language, ?int $psm, ?string $sidecarPath, array &$messages, ?array $pages, ?array &$skippedPages): bool {
         if (!TesseractDataHelper::isSupportedLanguage($language)) {
             self::logErrorAndThrow(InvalidArgumentException::class, 'OCR-Sprache wird nicht unterstützt: ' . $language);
         }
@@ -188,10 +208,6 @@ final class PDFOcrHelper {
         }
         if (($returnCode !== 0 && $returnCode !== self::EXIT_PRIOR_OCR) || !File::exists($outputPath)) {
             $messages = $returnCode === Shell::EXIT_TIMEOUT ? ['Zeitgrenze überschritten'] : $output;
-            // Kein halbes Ergebnis liegen lassen
-            if (File::exists($outputPath)) {
-                File::delete($outputPath);
-            }
 
             return self::logDebugAndReturn(false, "ocrmypdf ({$configKey}, PSM {$psm}) fehlgeschlagen (Code {$returnCode}) für: {$inputPath}");
         }

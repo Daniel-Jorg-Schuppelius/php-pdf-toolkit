@@ -5,7 +5,10 @@ includes:
     - vendor/dschuppelius/php-common-toolkit/phpstan-helper-rules.neon
 
 parameters:
-    level: 7
+    level: 8
+    phpVersion:
+        min: 80300
+        max: 80699
     paths:
         - src
     tmpDir: var/phpstan

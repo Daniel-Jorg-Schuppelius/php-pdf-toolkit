@@ -121,7 +121,7 @@ final class PDFMergeHelper {
                 $incomplete ??= $candidate;
             }
             $tool ??= $incomplete;
-            if ($tool === null || !File::copyStream("{$directory}/{$tool}.pdf", $outputPath)) {
+            if ($tool === null || !StagedOutput::deliver("{$directory}/{$tool}.pdf", $outputPath)) {
                 self::logError('PDFs ließen sich mit keinem Werkzeug zusammenführen', ['inputCount' => count($inputs), 'output' => $outputPath]);
                 return false;
             }
@@ -148,7 +148,7 @@ final class PDFMergeHelper {
     private static function unite(string $tool, array $inputs, string $outputPath): bool {
         $command = Config::getInstance()->buildCommand($tool, match ($tool) {
             // Je Datei ein Seitenbereich: ohne ihn rät qpdf, ob das nächste Argument einer ist
-            'qpdf-merge' => ['[FIRST]' => $inputs[0], '[FILES]' => array_merge(...array_map(static fn (string $path): array => [$path, '1-z'], array_slice($inputs, 1))), '[OUTPUT]' => $outputPath],
+            'qpdf-merge' => ['[FIRST]' => Config::pathArgument($inputs[0]), '[FILES]' => array_merge(...array_map(static fn (string $path): array => [$path, '1-z'], array_slice($inputs, 1))), '[OUTPUT]' => $outputPath],
             'pdftk-cat' => ['[INPUT]' => $inputs, '[PAGE-RANGE]' => '', '[OUTPUT]' => $outputPath],
             default => ['[INPUT-FILES]' => $inputs, '[OUTPUT]' => $outputPath],
         });

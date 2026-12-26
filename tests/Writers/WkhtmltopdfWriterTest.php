@@ -12,11 +12,13 @@ declare(strict_types=1);
 
 namespace Tests\Writers;
 
+use CommonToolkit\Helper\FileSystem\Folder;
 use PDFToolkit\Entities\PDFContent;
 use PDFToolkit\Enums\PDFWriterType;
-use PDFToolkit\Writers\WkhtmltopdfWriter;
+use PDFToolkit\Writers\{DompdfWriter, WkhtmltopdfWriter};
 use PHPUnit\Framework\Attributes\Group;
 use ReflectionMethod;
+use ReflectionProperty;
 use Tests\Contracts\BaseTestCase;
 
 final class WkhtmltopdfWriterTest extends BaseTestCase {
@@ -379,6 +381,82 @@ HTML;
         $this->assertStringContainsString(' --allow ' . escapeshellarg('/srv/briefpapier') . ' ', $command);
         $this->assertStringContainsString(' --allow ' . escapeshellarg("/tmp/o'brien") . ' ', $command);
         $this->assertStringNotContainsString('--disable-javascript', $command);
+    }
+
+    /** Die Option der anderen Writer gilt auch hier, als Pfad oder Liste. */
+    public function test_command_takes_chroot_as_local_path(): void {
+        $this->assertStringContainsString(' --allow ' . escapeshellarg('/srv/briefpapier') . ' ', $this->buildCommand(['chroot' => '/srv/briefpapier']));
+
+        $command = $this->buildCommand(['chroot' => ['/srv/logos', '/srv/schriften'], 'allow_local_paths' => ['/srv/briefpapier']]);
+        foreach (['/srv/logos', '/srv/schriften', '/srv/briefpapier'] as $path) {
+            $this->assertStringContainsString(' --allow ' . escapeshellarg($path) . ' ', $command);
+        }
+    }
+
+    /** Ein <iframe> auf eine interne Adresse stünde sonst lesbar in der PDF. */
+    public function test_command_blocks_network_by_default(): void {
+        foreach ([[], ['remote_enabled' => false], ['chroot' => '/srv/briefpapier']] as $options) {
+            $command = $this->buildCommand($options);
+            $this->assertStringContainsString(' --proxy http://127.0.0.1:1 ', $command);
+            $this->assertStringContainsString(' --load-error-handling ignore ', $command, 'Ein gesperrtes Bild darf den Lauf nicht abbrechen');
+            $this->assertStringContainsString(' --load-media-error-handling ignore ', $command);
+            $this->assertStringNotContainsString('--bypass-proxy-for', $command);
+        }
+    }
+
+    public function test_command_allows_network_only_on_request(): void {
+        $command = $this->buildCommand(['remote_enabled' => true]);
+
+        $this->assertStringNotContainsString('--proxy', $command);
+        $this->assertStringContainsString(' --disable-local-file-access ', $command);
+        $this->assertStringContainsString(' --disable-javascript ', $command);
+    }
+
+    /** Wer das Kommando über Config::buildCommand() baut, bekommt dieselben Sperren. */
+    public function test_configured_command_carries_the_same_locks(): void {
+        $config = json_decode((string) file_get_contents(__DIR__ . '/../../config/executables.json'), true, 512, JSON_THROW_ON_ERROR);
+        $template = ' ' . implode(' ', $config['shellExecutables']['wkhtmltopdf']['arguments']) . ' ';
+
+        foreach (['--disable-local-file-access', '--disable-javascript', '--proxy http://127.0.0.1:1', '--load-error-handling ignore', '--load-media-error-handling ignore'] as $lock) {
+            $this->assertStringContainsString(" {$lock} ", $this->buildCommand([]));
+            $this->assertStringContainsString(" {$lock} ", $template);
+        }
+    }
+
+    /**
+     * wkhtmltopdf meldet eine nicht geladene Netzquelle mit Rückgabewert 1, obwohl
+     * die PDF fertig ist (hier ein Stellvertreter, das Werkzeug ist selten installiert).
+     */
+    public function test_blocked_network_source_does_not_discard_the_pdf(): void {
+        $dir = Folder::createTemp('wkhtmltopdf_test_');
+        try {
+            $this->assertTrue((new DompdfWriter)->createPdf(PDFContent::fromHtml('<p>Rechnung</p>'), "{$dir}/fertig.pdf"));
+            $finished = 'for last; do :; done; cp ' . escapeshellarg("{$dir}/fertig.pdf") . ' "$last"; ';
+            $refused = 'echo "Exit with code 1 due to network error: ConnectionRefusedError" >&2; exit 1';
+            $content = PDFContent::fromHtml('<p>x</p><iframe src="http://192.0.2.1/"></iframe>');
+            $target = "{$dir}/ziel.pdf";
+
+            $this->assertTrue($this->standIn($dir, $finished . $refused)->createPdf($content, $target));
+            $this->assertFileEquals("{$dir}/fertig.pdf", $target);
+
+            // Mit freigegebenem Netz ist es ein Fehler, ohne fertige PDF ebenso; die vorhandene Datei bleibt
+            file_put_contents($target, 'alt');
+            $this->assertFalse($this->standIn($dir, $finished . $refused)->createPdf($content, $target, ['remote_enabled' => true]));
+            $this->assertFalse($this->standIn($dir, $refused)->createPdf($content, $target));
+            $this->assertFalse($this->standIn($dir, $finished . 'exit 1')->createPdf($content, $target));
+            $this->assertStringEqualsFile($target, 'alt');
+        } finally {
+            Folder::delete($dir, true);
+        }
+    }
+
+    private function standIn(string $dir, string $script): WkhtmltopdfWriter {
+        file_put_contents("{$dir}/wkhtmltopdf", "#!/bin/sh\n{$script}\n");
+        chmod("{$dir}/wkhtmltopdf", 0755);
+        $writer = new WkhtmltopdfWriter;
+        (new ReflectionProperty(WkhtmltopdfWriter::class, 'executableConfig'))->setValue($writer, ['path' => "{$dir}/wkhtmltopdf"]);
+
+        return $writer;
     }
 
     /**

@@ -13,7 +13,7 @@ declare(strict_types=1);
 namespace Tests\Helper;
 
 use PDFToolkit\Enums\PdfToolNote;
-use PDFToolkit\Helper\PDFPageHelper;
+use PDFToolkit\Helper\{PDFPageHelper, RasterLimit};
 use Tests\Contracts\BaseTestCase;
 
 /**
@@ -44,6 +44,7 @@ final class PDFPageHelperTest extends BaseTestCase {
     }
 
     protected function tearDown(): void {
+        RasterLimit::reset();
         if (isset($this->workDir) && is_dir($this->workDir)) {
             PdfProbe::removeDir($this->workDir);
         }
@@ -276,6 +277,57 @@ final class PDFPageHelperTest extends BaseTestCase {
 
         // Eine reine Text-PDF hat keine Bilder
         $this->assertSame([], PDFPageHelper::extractImages($this->source, $this->workDir . '/images3'));
+    }
+
+    /** 40.000 x 40.000 Bildpunkte passen in eine PDF von einem Kilobyte und kosten beim Öffnen Gigabytes. */
+    public function test_extract_images_rejects_an_oversized_image(): void {
+        $out = "{$this->workDir}/images";
+        $huge = PagesProbe::write("{$this->workDir}/riesig.pdf", $this->withImage(40000, 1));
+
+        $this->assertSame([], PDFPageHelper::extractImages($huge, $out));
+        $this->assertSame([], glob("{$out}/*"));
+
+        // Es gilt die Grenze der Rasterwege, auch wenn sie jemand senkt
+        $small = PagesProbe::write("{$this->workDir}/klein.pdf", $this->withImage(100, 1));
+        $this->assertCount(1, PDFPageHelper::extractImages($small, $out));
+        RasterLimit::configure(9999);
+        $this->assertSame([], PDFPageHelper::extractImages($small, "{$out}2"));
+    }
+
+    /** Dasselbe Bild steht einmal in der Datei und entsteht für jedes Vorkommen neu. */
+    public function test_extract_images_limits_the_total(): void {
+        RasterLimit::configure(10000);
+        $ten = PagesProbe::write("{$this->workDir}/zehn.pdf", $this->withImage(100, 10));
+        $eleven = PagesProbe::write("{$this->workDir}/elf.pdf", $this->withImage(100, 11));
+
+        $this->assertCount(10, PDFPageHelper::extractImages($ten, "{$this->workDir}/zehn"));
+        $this->assertSame([], PDFPageHelper::extractImages($eleven, "{$this->workDir}/elf"));
+        $this->assertSame([], glob("{$this->workDir}/elf/*"));
+    }
+
+    /** Bilder eines früheren Laufs im selben Ordner gehören nicht zum Ergebnis. */
+    public function test_extract_images_ignores_older_files(): void {
+        $pdf = PagesProbe::write("{$this->workDir}/klein.pdf", $this->withImage(100, 1));
+        mkdir("{$this->workDir}/images");
+        touch("{$this->workDir}/images/bild-009-000.png");
+
+        $this->assertSame(["{$this->workDir}/images/bild-001-000.png"], PDFPageHelper::extractImages($pdf, "{$this->workDir}/images"));
+    }
+
+    /**
+     * Eine Seite, die ein quadratisches Ein-Bit-Bild $times-mal zeichnet; Daten
+     * trägt es nur für die ersten Zeilen.
+     *
+     * @return array<int, string>
+     */
+    private function withImage(int $edge, int $times): array {
+        return [
+            1 => '<< /Type /Catalog /Pages 2 0 R >>',
+            2 => '<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 600 800] >>',
+            3 => '<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources << /XObject << /Im1 5 0 R >> >> >>',
+            4 => PagesProbe::stream('', str_repeat('q 50 0 0 50 10 10 cm /Im1 Do Q ', $times)),
+            5 => PagesProbe::stream("/Type /XObject /Subtype /Image /Width {$edge} /Height {$edge} /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /FlateDecode", (string) gzcompress(str_repeat("\0", 5000))),
+        ];
     }
 
     public function test_thumbnails_for_all_pages(): void {

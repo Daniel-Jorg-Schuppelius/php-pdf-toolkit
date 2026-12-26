@@ -15,6 +15,7 @@ namespace Tests\Readers;
 use PDFToolkit\Helper\{PDFHelper, PDFPageHelper, TesseractDataHelper};
 use PDFToolkit\Readers\OcrMyPDFReader;
 use Tests\Contracts\BaseTestCase;
+use Tests\Helper\ScanPdf;
 
 /**
  * ocrmypdf laeuft mit TESSDATA_PREFIX auf dem Toolkit-Datenverzeichnis. Das
@@ -62,6 +63,33 @@ final class OcrMyPDFReaderTest extends BaseTestCase {
         // von GD liest Tesseract sonst gern als "SALDD"
         $this->assertStringContainsString('4711', $text);
         $this->assertStringContainsString('KONTOAUSZUG', $text);
+    }
+
+    /**
+     * Seiten mit Textebene liest ocrmypdf nicht neu; ihr Text gehoert trotzdem
+     * ins Ergebnis, auf seiner Seite.
+     */
+    public function test_mixed_document_keeps_the_text_of_the_skipped_pages(): void {
+        $reader = new OcrMyPDFReader;
+        if (!$reader->isAvailable() || !PDFPageHelper::isAvailable() || !TesseractDataHelper::isSupportedLanguage('eng')) {
+            $this->markTestSkipped('ocrmypdf, mutool oder Sprachdaten nicht verfuegbar');
+        }
+        $pdf = sys_get_temp_dir() . '/ocrmypdf_reader_test_' . uniqid() . '.pdf';
+        ScanPdf::write($pdf, [
+            ['text' => 'Anschreiben mit der Kennung 1001 als Text'],
+            ['scan' => "Kontoauszug mit der Nummer 4711\nSaldo 1234,56 EUR"],
+            ['text' => 'Schlussblatt mit der Kennung 3003 als Text'],
+        ]);
+        array_push($this->tempFiles, $pdf, ...(glob($pdf . '.*') ?: []));
+
+        $text = $reader->extractText($pdf, ['qualityCheck' => false, 'language' => 'eng']);
+
+        $pages = PDFHelper::textPages((string) $text);
+        $this->assertCount(3, $pages, (string) $text);
+        $this->assertStringContainsString('1001', $pages[0]);
+        $this->assertStringContainsString('4711', $pages[1]);
+        $this->assertStringContainsString('3003', $pages[2]);
+        $this->assertStringNotContainsString('OCR skipped', (string) $text);
     }
 
     /**

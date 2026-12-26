@@ -19,7 +19,7 @@ use PDFToolkit\Config\Config;
 use PDFToolkit\Contracts\PDFWriterInterface;
 use PDFToolkit\Entities\PDFContent;
 use PDFToolkit\Enums\PDFWriterType;
-use PDFToolkit\Helper\{TempPath, ToolTimeout};
+use PDFToolkit\Helper\{PDFHelper, StagedOutput, TempPath, ToolTimeout};
 
 /**
  * PDF-Writer basierend auf wkhtmltopdf.
@@ -28,15 +28,26 @@ use PDFToolkit\Helper\{TempPath, ToolTimeout};
  * Verwendet WebKit-Rendering, beste CSS-Unterstützung.
  *
  * Der Aufruf laeuft immer mit --disable-local-file-access und - sofern nicht
- * ausdruecklich anders verlangt - mit --disable-javascript (Scan 03.12.2026, S4-11).
- * Optionen: 'allow_local_paths' (Liste von Verzeichnissen, aus denen das HTML
- * Bilder/Schriften laden darf), 'disable_javascript' (Vorgabe true).
+ * ausdruecklich anders verlangt - ohne JavaScript (Scan 03.12.2026, S4-11) und
+ * ohne Netz: Ein <iframe> auf eine interne Adresse stuende sonst lesbar in der
+ * PDF. Optionen:
+ * - 'chroot' (Pfad oder Liste, dieselbe Option wie bei den anderen Writern) und
+ *   'allow_local_paths' (Liste): Verzeichnisse, aus denen das HTML Bilder und
+ *   Schriften laden darf; data:-URIs gehen immer
+ * - 'remote_enabled' (Vorgabe false wie bei Dompdf): http(s)-Quellen laden
+ * - 'disable_javascript' (Vorgabe true)
+ *
+ * wkhtmltopdf wird seit 2023 nicht mehr gepflegt; neue Aufrufer nehmen Dompdf
+ * oder TCPDF.
  *
  * Die Pfadauflösung wird vollständig durch das ConfigToolkit erledigt,
  * das automatisch im System-PATH sucht und den Pfad validiert.
  */
 final class WkhtmltopdfWriter implements PDFWriterInterface {
     use ErrorLog;
+
+    /** Rechner selbst, Port 1 (tcpmux): dort nimmt niemand an, jeder Abruf scheitert sofort */
+    private const string DEAD_PROXY = 'http://127.0.0.1:1';
 
     /**
      * @var array<string, mixed>|null
@@ -88,19 +99,7 @@ final class WkhtmltopdfWriter implements PDFWriterInterface {
             $tempHtml = TempPath::file('pdf', 'html');
             File::write($tempHtml, $html);
 
-            $command = $this->buildCommand($tempHtml, $outputPath, $content, $options);
-
-            $this->logDebug('Executing wkhtmltopdf', ['command' => $command]);
-
-            $output = [];
-            $resultCode = 0;
-            $success = Shell::executeShellCommand($command, $output, $resultCode, timeout: ToolTimeout::forSize($tempHtml));
-
-            if (!$success) {
-                $this->logError('wkhtmltopdf failed', [
-                    'returnCode' => $resultCode,
-                    'output' => implode("\n", $output),
-                ]);
+            if (!StagedOutput::write($outputPath, fn (string $work): bool => $this->render($tempHtml, $work, $content, $options))) {
                 return false;
             }
 
@@ -116,6 +115,38 @@ final class WkhtmltopdfWriter implements PDFWriterInterface {
                 File::delete($tempHtml);
             }
         }
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function render(string $inputPath, string $outputPath, PDFContent $content, array $options): bool {
+        $command = $this->buildCommand($inputPath, $outputPath, $content, $options);
+
+        $this->logDebug('Executing wkhtmltopdf', ['command' => $command]);
+
+        $output = [];
+        $resultCode = 0;
+        if (Shell::executeShellCommand($command, $output, $resultCode, timeout: ToolTimeout::forSize($inputPath))) {
+            return true;
+        }
+        $context = ['returnCode' => $resultCode, 'output' => implode("\n", $output)];
+        // Für ein gesperrtes <iframe> oder <link> endet wkhtmltopdf mit 1, obwohl die PDF fertig ist
+        if (!self::allowsNetwork($options) && $resultCode === 1 && str_contains($context['output'], 'due to network error') && PDFHelper::isValidPdf($outputPath)) {
+            $this->logWarning('Netzquellen im HTML wurden nicht geladen (Option remote_enabled)', $context);
+
+            return true;
+        }
+        $this->logError('wkhtmltopdf failed', $context);
+
+        return false;
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    private static function allowsNetwork(array $options): bool {
+        return (bool) ($options['remote_enabled'] ?? false);
     }
 
     /**
@@ -194,16 +225,23 @@ final class WkhtmltopdfWriter implements PDFWriterInterface {
         // Das HTML kann aus fremden Dokumenten stammen: keine lokalen Dateien
         // (file://, <img src="/etc/...">) und kein JavaScript. wkhtmltopdf sperrt
         // lokale Dateien erst ab 0.12.6 von sich aus; hier steht es fest. Wer Bilder
-        // oder Schriften von der Platte braucht, nennt die Verzeichnisse in
-        // 'allow_local_paths'; JavaScript nur mit 'disable_javascript' => false.
+        // oder Schriften von der Platte braucht, nennt die Verzeichnisse in 'chroot'
+        // oder 'allow_local_paths'; JavaScript nur mit 'disable_javascript' => false.
         $args[] = '--disable-local-file-access';
-        foreach ((array) ($options['allow_local_paths'] ?? []) as $allowed) {
+        foreach ([...(array) ($options['chroot'] ?? []), ...(array) ($options['allow_local_paths'] ?? [])] as $allowed) {
             if (is_string($allowed) && $allowed !== '') {
                 $args[] = '--allow ' . escapeshellarg($allowed);
             }
         }
         if ($options['disable_javascript'] ?? true) {
             $args[] = '--disable-javascript';
+        }
+        // Einen Schalter gegen Netzabrufe hat wkhtmltopdf nicht. Der Proxy gilt für alle
+        // Hosts, auch localhost, und übersteuert http_proxy; Namen löst dann nur er auf.
+        if (!self::allowsNetwork($options)) {
+            $args[] = '--proxy ' . self::DEAD_PROXY;
+            $args[] = '--load-error-handling ignore';
+            $args[] = '--load-media-error-handling ignore';
         }
 
         // Quiet-Modus

@@ -100,6 +100,15 @@
                 "[PDF-FILE]"
             ]
         },
+        "pdffonts": {
+            "path": "pdffonts",
+            "required": false,
+            "description": "Schriften einer PDF auflisten (eingebettet oder nicht)",
+            "package": "poppler-utils",
+            "arguments": [
+                "[PDF-FILE]"
+            ]
+        },
         "pdftoppm": {
             "path": "pdftoppm",
             "required": true,
@@ -482,6 +491,14 @@
                 "[SIZE]",
                 "--encoding",
                 "UTF-8",
+                "--disable-local-file-access",
+                "--disable-javascript",
+                "--proxy",
+                "http://127.0.0.1:1",
+                "--load-error-handling",
+                "ignore",
+                "--load-media-error-handling",
+                "ignore",
                 "--quiet",
                 "[INPUT]",
                 "[OUTPUT]"

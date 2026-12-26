@@ -13,11 +13,12 @@ declare(strict_types=1);
 namespace Tests\Writers;
 
 use PDFToolkit\Entities\PDFContent;
-use PDFToolkit\Enums\PDFWriterType;
+use PDFToolkit\Enums\{PDFWriterType, PdfToolNote};
 use PDFToolkit\Helper\{PDFAComplianceHelper, PDFAttachmentHelper, PDFHelper, PDFOptimizeHelper};
 use PDFToolkit\Readers\ZugferdReader;
-use PDFToolkit\Writers\ZugferdWriter;
+use PDFToolkit\Writers\{DompdfWriter, ZugferdWriter};
 use PHPUnit\Framework\Attributes\{DataProvider, Group};
+use RuntimeException;
 use Tests\Contracts\BaseTestCase;
 use Tests\Helper\PdfProbe;
 
@@ -298,6 +299,151 @@ final class ZugferdWriterTest extends BaseTestCase {
         $this->assertStringContainsString('xmlns:fx="urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#"', $pdf);
         $this->assertStringContainsString('<fx:DocumentFileName>factur-x.xml</fx:DocumentFileName>', $pdf);
         $this->assertStringContainsString('<fx:ConformanceLevel>EXTENDED</fx:ConformanceLevel>', $pdf);
+    }
+
+    /**
+     * Ohne Option nennt das XMP die Stufe der Rechnungs-XML (Kennung im
+     * GuidelineSpecifiedDocumentContextParameter), nicht pauschal EN 16931.
+     *
+     * @return array<string, array{string, string, 2?: string}>
+     */
+    public static function guidelines(): array {
+        return [
+            'Factur-X MINIMUM' => ['urn:factur-x.eu:1p0:minimum', 'MINIMUM'],
+            'Factur-X BASIC WL' => ['urn:factur-x.eu:1p0:basicwl', 'BASIC WL'],
+            'Factur-X BASIC' => ['urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:basic', 'BASIC'],
+            'EN 16931' => ['urn:cen.eu:en16931:2017', 'EN 16931'],
+            'Factur-X EXTENDED' => ['urn:cen.eu:en16931:2017#conformant#urn:factur-x.eu:1p0:extended', 'EXTENDED'],
+            'ZUGFeRD 1 COMFORT' => ['urn:ferd:CrossIndustryDocument:invoice:1p0:comfort', 'COMFORT', 'ZUGFeRD-invoice.xml'],
+            'Order-X EXTENDED' => ['urn:order-x.eu:1p0:extended', 'EXTENDED', 'order-x.xml'],
+            'XRechnung als factur-x.xml' => ['urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0', 'EN 16931'],
+            'XRechnung als xrechnung.xml' => ['urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0', 'XRECHNUNG', 'xrechnung.xml'],
+            'unbekannte Kennung' => ['urn:example:eigenes-profil', 'EN 16931'],
+        ];
+    }
+
+    #[DataProvider('guidelines')]
+    public function test_level_follows_the_invoice_xml(string $guideline, string $level, string $filename = 'factur-x.xml'): void {
+        if (!$this->writer->isAvailable()) {
+            $this->markTestSkipped('TCPDF is not available');
+        }
+
+        $pdf = $this->writer->createPdfString(PDFContent::fromHtml('<h1>Rechnung</h1>', ['invoice_xml' => $this->invoiceXmlWithGuideline($guideline)]), ['invoice_filename' => $filename]);
+
+        $this->assertSame($level, $this->declaredConformance((string) $pdf));
+    }
+
+    /** Die ausdrückliche Stufe geht vor, in jeder Schreibweise, die nur Leerzeichen und Großschreibung betrifft. */
+    public function test_given_level_wins_over_the_invoice_xml(): void {
+        if (!$this->writer->isAvailable()) {
+            $this->markTestSkipped('TCPDF is not available');
+        }
+        $content = PDFContent::fromHtml('<h1>Rechnung</h1>', ['invoice_xml' => $this->invoiceXmlWithGuideline('urn:factur-x.eu:1p0:minimum')]);
+
+        $this->assertSame('EN 16931', $this->declaredConformance((string) $this->writer->createPdfString($content, ['zugferd_profile' => 'en16931'])));
+        $this->assertSame('BASIC WL', $this->declaredConformance((string) $this->writer->createPdfString($content, ['zugferd_profile' => 'Basic WL'])));
+    }
+
+    /** Ohne gültige Stufe fehlten die Factur-X-Angaben im XMP, Prüfer fänden keine E-Rechnung. */
+    public function test_unknown_level_is_an_error(): void {
+        $dir = $this->importWorkDir();
+        try {
+            $content = PDFContent::fromHtml('<h1>Rechnung</h1>', ['invoice_xml' => $this->sampleInvoiceXml()]);
+            $source = PdfProbe::labelled($this, $dir, 1);
+            foreach (['FOO', 'BASIC-WL', '', ['EXTENDED']] as $level) {
+                $options = ['zugferd_profile' => $level];
+
+                $this->assertNull($this->writer->createPdfString($content, $options));
+                $this->assertFalse($this->writer->createPdf($content, $dir . '/out.pdf', $options));
+                $this->assertNull($this->writer->embedIntoPdf($source, $this->sampleInvoiceXml(), $options));
+            }
+            $this->assertFileDoesNotExist($dir . '/out.pdf');
+        } finally {
+            PdfProbe::removeDir($dir);
+        }
+    }
+
+    /**
+     * Ist die Engine von TCPDF 7 nicht erreichbar (engine() ist nicht öffentlich und kann sich ändern),
+     * bliebe nur EmbedFileFromString(); das vertauscht dort Name und Inhalt der Rechnung.
+     */
+    public function test_unreachable_engine_is_an_error(): void {
+        if (!$this->writer->isAvailable() || !class_exists(\Com\Tecnick\Pdf\Tcpdf::class)) {
+            $this->markTestSkipped('TCPDF 7 is not available');
+        }
+        $pdf = new class('P', 'mm', 'A4', true, 'UTF-8', false, 3) extends \TCPDF {
+            public bool $locked = false;
+
+            /** Weist nur den Zugriff von außen ab, der eigene über EmbedFileFromString() gelänge. */
+            protected function engine(): \Com\Tecnick\Pdf\Tcpdf {
+                if ($this->locked) {
+                    $this->locked = false;
+                    throw new \LogicException('Nicht erreichbar');
+                }
+
+                return parent::engine();
+            }
+        };
+        $pdf->locked = true;
+
+        $this->expectException(RuntimeException::class);
+        (new \ReflectionMethod($this->writer, 'embedInvoiceXml'))->invoke($this->writer, $pdf, $this->sampleInvoiceXml(), ['zugferd_profile' => 'EN 16931'], false);
+    }
+
+    /**
+     * Wer Dompdf ausdrücklich verlangt, bekommt dessen Satz auch unter TCPDF 7:
+     * Die Engine übernimmt die Seiten. TCPDF kennt position:absolute nicht.
+     */
+    #[Group('integration')]
+    public function test_requested_dompdf_engine_renders_the_page(): void {
+        $dir = $this->importWorkDir();
+        try {
+            $html = '<style>@page { margin: 0 } body { font-family: "DejaVu Sans" } #tief { position: absolute; top: 200mm; left: 20mm }</style><p>Kopf</p><div id="tief">Fusszeile</div>';
+            $content = PDFContent::fromHtml($html, ['invoice_xml' => $this->sampleInvoiceXml(), 'title' => 'Rechnung RE-2026-0001']);
+
+            $pdf = $this->writer->createPdfString($content, ['render_engine' => ZugferdWriter::ENGINE_DOMPDF]);
+
+            $this->assertNotNull($pdf);
+            file_put_contents($dir . '/out.pdf', $pdf);
+            $bbox = (string) shell_exec('pdftotext -bbox ' . escapeshellarg($dir . '/out.pdf') . ' -');
+            $this->assertSame(1, preg_match('/yMin="([\d.]+)"[^>]*>Fusszeile</', $bbox, $m), $bbox);
+            $this->assertEqualsWithDelta(200 / 25.4 * 72, (float) $m[1], 15.0);
+            $this->assertStringContainsString('Rechnung RE-2026-0001', $pdf);
+            $this->assertSame(['filename' => 'factur-x.xml', 'xml' => $this->sampleInvoiceXml()], (new ZugferdReader)->extractInvoice($dir . '/out.pdf'));
+            if (PDFAComplianceHelper::supportsLevel('3b')) {
+                $result = PDFAComplianceHelper::verify($dir . '/out.pdf', '3b');
+                $this->assertTrue($result?->compliant, json_encode($result?->toArray(), JSON_UNESCAPED_UNICODE) ?: '');
+            }
+        } finally {
+            PdfProbe::removeDir($dir);
+        }
+    }
+
+    /**
+     * Die Seiten kommen unverändert aus der Quelle, ihre fehlenden Schriften auch: Die
+     * Kennzeichnung als PDF/A-3 trifft dann nicht zu, und der Aufrufer erfährt es.
+     */
+    #[Group('integration')]
+    public function test_embed_into_pdf_reports_fonts_missing_in_the_source(): void {
+        $dir = $this->importWorkDir();
+        try {
+            foreach (['Helvetica' => [PdfToolNote::FontsNotEmbedded], 'DejaVu Sans' => []] as $font => $expected) {
+                $source = "{$dir}/quelle.pdf";
+                file_put_contents($source, (string) (new DompdfWriter)->createPdfString(PDFContent::fromHtml("<p style=\"font-family: '{$font}'\">Rechnung 4711</p>")));
+
+                $notes = null;
+                $pdf = $this->writer->embedIntoPdf($source, $this->sampleInvoiceXml(), [], $notes);
+
+                $this->assertNotNull($pdf, $font);
+                $this->assertSame($expected, $notes, $font);
+                if (PDFAComplianceHelper::supportsLevel('3b')) {
+                    file_put_contents($dir . '/out.pdf', $pdf);
+                    $this->assertSame($expected === [], PDFAComplianceHelper::verify($dir . '/out.pdf', '3b')?->compliant, $font);
+                }
+            }
+        } finally {
+            PdfProbe::removeDir($dir);
+        }
     }
 
     /**
@@ -607,6 +753,18 @@ final class ZugferdWriterTest extends BaseTestCase {
         mkdir($dir, 0700);
 
         return $dir;
+    }
+
+    private function declaredConformance(string $pdf): ?string {
+        return preg_match('~<(?:fx|zf):ConformanceLevel>([^<]*)<~', $pdf, $m) === 1 ? $m[1] : null;
+    }
+
+    private function invoiceXmlWithGuideline(string $guideline): string {
+        return '<?xml version="1.0" encoding="UTF-8"?>'
+            . '<rsm:CrossIndustryInvoice xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100" xmlns:ram="urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100">'
+            . "<rsm:ExchangedDocumentContext><ram:GuidelineSpecifiedDocumentContextParameter><ram:ID>{$guideline}</ram:ID></ram:GuidelineSpecifiedDocumentContextParameter></rsm:ExchangedDocumentContext>"
+            . '<rsm:ExchangedDocument><ram:ID>RE-2026-0001</ram:ID></rsm:ExchangedDocument>'
+            . '</rsm:CrossIndustryInvoice>';
     }
 
     private function sampleInvoiceXml(): string {

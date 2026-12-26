@@ -77,28 +77,31 @@ final class PDFOptimizeHelper {
             return null;
         }
 
-        if ($level === self::LEVEL_CUSTOM) {
-            if (!self::runCustom($inputPath, $outputPath, $dpi, $quality, $notes)) {
-                return null;
-            }
-        } else {
-            $executable = $level === self::LEVEL_STRONG ? 'gs-compress' : 'ocrmypdf-optimize';
-            if (!self::run($executable, $inputPath, $outputPath, $notes)) {
-                return null;
-            }
-        }
-        if (self::losesPages($inputPath, $outputPath)) {
-            return null;
-        }
-
-        $failed = false;
+        // Vor dem Lauf messen: Das Ziel darf die Quelle sein
         $before = File::size($inputPath);
-        $after = File::size($outputPath);
-        if ($after >= $before) {
-            self::logInfo('Verkleinern bringt nichts, Original bleibt', ['level' => $level, 'before' => $before, 'after' => $after]);
-            File::delete($outputPath);
+        $after = $before;
+        $written = StagedOutput::write($outputPath, static function (string $work) use ($inputPath, $level, $dpi, $quality, $before, &$after, &$failed, &$notes): bool {
+            $done = match ($level) {
+                self::LEVEL_CUSTOM => self::runCustom($inputPath, $work, $dpi, $quality, $notes),
+                self::LEVEL_STRONG => self::run('gs-compress', $inputPath, $work, $notes),
+                default => self::run('ocrmypdf-optimize', $inputPath, $work, $notes),
+            };
+            if (!$done || self::losesPages($inputPath, $work)) {
+                return false;
+            }
+            $after = File::size($work);
+            // Nichts gespart ist kein Fehler; ein kleineres Ergebnis zählt erst am Ziel
+            $failed = $after < $before;
+
+            return $after < $before;
+        });
+        if (!$written) {
+            if (!$failed) {
+                self::logInfo('Verkleinern bringt nichts, Original bleibt', ['level' => $level, 'before' => $before, 'after' => $after]);
+            }
             return null;
         }
+        $failed = false;
 
         self::logInfo('PDF verkleinert', ['level' => $level, 'before' => $before, 'after' => $after]);
 
@@ -117,15 +120,18 @@ final class PDFOptimizeHelper {
             self::logError('Ungültige PDF-Datei', ['path' => $inputPath]);
             return false;
         }
-        if (!self::run('ocrmypdf-pdfa', $inputPath, $outputPath, $notes)) {
-            return false;
-        }
-        if (!PDFHelper::isValidPdf($outputPath)) {
-            self::logError('PDF/A-Ergebnis ist nicht lesbar', ['path' => $outputPath]);
-            File::delete($outputPath);
-            return false;
-        }
-        if (self::losesPages($inputPath, $outputPath)) {
+        $written = StagedOutput::write($outputPath, static function (string $work) use ($inputPath, &$notes): bool {
+            if (!self::run('ocrmypdf-pdfa', $inputPath, $work, $notes)) {
+                return false;
+            }
+            if (!PDFHelper::isValidPdf($work)) {
+                self::logError('PDF/A-Ergebnis ist nicht lesbar', ['path' => $inputPath]);
+                return false;
+            }
+
+            return !self::losesPages($inputPath, $work);
+        });
+        if (!$written) {
             return false;
         }
 
@@ -155,15 +161,22 @@ final class PDFOptimizeHelper {
             self::logError('Werkzeug ist nicht konfiguriert oder nicht verfügbar', ['executable' => 'mutool-clean-repair']);
             return false;
         }
-        $written = self::run('mutool-clean-repair', $inputPath, $outputPath, $notes) && PDFHelper::isValidPdf($outputPath);
-        if (!$written || $notes !== []) {
-            $rescued = self::rescue($inputPath, $outputPath, $written);
+        $done = StagedOutput::write($outputPath, static function (string $work) use ($inputPath, &$notes): bool {
+            $written = self::run('mutool-clean-repair', $inputPath, $work, $notes) && PDFHelper::isValidPdf($work);
+            if ($written && $notes === []) {
+                return true;
+            }
+            $rescued = self::rescue($inputPath, $work, $written);
             if (!$written && !$rescued) {
-                self::logError('Bereinigte PDF ist nicht lesbar', ['path' => $outputPath]);
-                self::dropPartialOutput($inputPath, $outputPath);
+                self::logError('Bereinigte PDF ist nicht lesbar', ['path' => $inputPath]);
                 return false;
             }
             $notes = $rescued ? [PdfToolNote::DamagedSource, PdfToolNote::SourceRewritten] : [PdfToolNote::DamagedSource];
+
+            return true;
+        });
+        if (!$done) {
+            return false;
         }
 
         self::logInfo('PDF repariert', ['input' => $inputPath, 'notes' => array_column($notes, 'value')]);
@@ -212,7 +225,6 @@ final class PDFOptimizeHelper {
             return false;
         }
         self::logError('Das Ergebnis hat weniger Seiten als die Quelle, die Quelle ist beschädigt', ['before' => $before, 'after' => $after]);
-        self::dropPartialOutput($inputPath, $outputPath);
 
         return true;
     }
@@ -279,7 +291,6 @@ final class PDFOptimizeHelper {
 
             if (!$ok || $returnCode !== 0 || !File::exists($outputPath)) {
                 self::logError('Werkzeug fehlgeschlagen', ['executable' => 'gs-compress-custom', 'returnCode' => $returnCode, 'output' => implode("\n", array_slice($output, -5))]);
-                self::dropPartialOutput($inputPath, $outputPath);
                 return false;
             }
             self::noteDamage($inputPath, $output, $notes);
@@ -331,7 +342,6 @@ final class PDFOptimizeHelper {
                 'returnCode' => $returnCode,
                 'output' => implode("\n", array_slice($output, -5)),
             ]);
-            self::dropPartialOutput($inputPath, $outputPath);
             return false;
         }
         self::noteDamage($inputPath, $output, $notes);
@@ -349,15 +359,6 @@ final class PDFOptimizeHelper {
     private static function noteDamage(string $inputPath, array $output, array &$notes): void {
         if (PDFDamageHelper::reported($output) || (PDFDamageHelper::isAvailable() && (PDFDamageHelper::inspect($inputPath)['damaged'] ?? false))) {
             $notes[] = PdfToolNote::DamagedSource;
-        }
-    }
-
-    /**
-     * Nach Fehlschlag oder Abbruch (Zeitgrenze) keine halb geschriebene Ausgabe stehen lassen.
-     */
-    private static function dropPartialOutput(string $inputPath, string $outputPath): void {
-        if ($outputPath !== $inputPath && File::exists($outputPath)) {
-            File::delete($outputPath);
         }
     }
 }

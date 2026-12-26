@@ -43,6 +43,9 @@ enum PdfToolNote: string {
     /** Der Stempeltext enthält Zeichen, die die Stempelschrift nicht kennt */
     case CharactersReplaced = 'characters-replaced';
 
+    /** Der Quelle fehlen eingebettete Schriften; die Kennzeichnung als PDF/A trifft dann nicht zu */
+    case FontsNotEmbedded = 'fonts-not-embedded';
+
     public function description(): string {
         return match ($this) {
             self::SharedResources => 'Bilder und Formen entfernter Seiten können noch in der Datei stehen: Sie teilten sich ihre Ressourcen mit verbliebenen Seiten, und deren Inhalt war nicht auswertbar.',
@@ -53,6 +56,7 @@ enum PdfToolNote: string {
             self::AnnotationsLost => 'Formularfelder, Stempel oder Kommentare der Quelle ließen sich nicht übernehmen. Bitte mit dem Original vergleichen.',
             self::HiddenLayersRemoved => 'Ausgeblendete Ebenen der Quelle wurden nicht übernommen.',
             self::CharactersReplaced => 'Einige Zeichen des Texts kennt die Stempelschrift nicht, auf der Seite steht dort ein Fragezeichen.',
+            self::FontsNotEmbedded => 'Der Quelle fehlen eingebettete Schriften. Das Ergebnis ist als PDF/A gekennzeichnet, erfüllt die Norm aber nicht, und Prüfprogramme können es ablehnen.',
         };
     }
 }

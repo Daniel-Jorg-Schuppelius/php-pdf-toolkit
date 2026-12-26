@@ -18,7 +18,7 @@ use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Config\Config;
 use PDFToolkit\Contracts\PDFReaderInterface;
 use PDFToolkit\Enums\PDFReaderType;
-use PDFToolkit\Helper\{TempPath, ToolTimeout};
+use PDFToolkit\Helper\{PDFHelper, TempPath, ToolTimeout};
 
 /**
  * PDF-Reader basierend auf Apache PDFBox (Java).
@@ -105,8 +105,7 @@ final class PDFBoxReader implements PDFReaderInterface {
         }
 
         // Prüfen ob relevanter Text extrahiert wurde
-        $trimmed = preg_replace('/\s+/', '', $text);
-        if (strlen($trimmed) < 10) {
+        if (PDFHelper::countEmbeddedChars($text) < 10) {
             $this->logDebug("PDFBox extracted too little text from: $pdfPath");
             return null;
         }

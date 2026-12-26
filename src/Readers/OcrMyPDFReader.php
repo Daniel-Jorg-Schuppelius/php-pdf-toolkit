@@ -179,15 +179,17 @@ final class OcrMyPDFReader implements PDFReaderInterface {
             // Sidecar hat den Text bereits direkt erzeugt
             if ($useSidecar && File::exists($tempTxt)) {
                 $text = File::read($tempTxt);
-                // ocrmypdf schreibt "[OCR skipped on page(s) ...]" bei --skip-text (Text-PDFs)
-                // Diese Marker entfernen, damit nur echter OCR-Text validiert wird
-                $cleanedText = (string) preg_replace('/\[OCR skipped on page(?:\(s\))? [0-9, -]+\]\s*/', '', $text);
-                $validated = $this->validateExtractedText($cleanedText, $pdfPath, "sidecar PSM=$psm");
-                if ($validated !== '') {
-                    return $validated;
+                // Seiten mit Textebene (--skip-text) nennt der Sidecar nur als
+                // "[OCR skipped on page(s) ...]"; ihr Text steht allein in der Ausgabe-PDF
+                if (preg_match('/\[OCR skipped on page(?:\(s\))? [0-9, -]+\]/', $text) === 1) {
+                    $this->logDebug('Sidecar lacks the pages with a text layer, reading the output PDF instead');
+                } else {
+                    $validated = $this->validateExtractedText($text, $pdfPath, "sidecar PSM=$psm");
+                    if ($validated !== '') {
+                        return $validated;
+                    }
+                    $this->logDebug("Sidecar text insufficient, falling back to pdftotext on output PDF");
                 }
-                // Sidecar zu wenig Text (z.B. --skip-text bei Text-PDF) -> pdftotext-Fallback
-                $this->logDebug("Sidecar text insufficient, falling back to pdftotext on output PDF");
             }
 
             // Fallback: Text aus dem OCR-verarbeiteten PDF extrahieren
@@ -221,8 +223,7 @@ final class OcrMyPDFReader implements PDFReaderInterface {
      * Validiert den extrahierten Text (Mindestlänge); zu wenig zählt als kein Text ('').
      */
     private function validateExtractedText(string $text, string $pdfPath, string $mode): string {
-        $trimmed = preg_replace('/\s+/', '', $text);
-        if (strlen($trimmed) < 10) {
+        if (PDFHelper::countEmbeddedChars($text) < 10) {
             $this->logDebug("ocrmypdf ($mode) extracted too little text from: $pdfPath");
             return '';
         }
