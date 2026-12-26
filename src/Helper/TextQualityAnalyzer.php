@@ -325,15 +325,15 @@ final class TextQualityAnalyzer {
     /**
      * Berechnet Qualitätsscores für jede einzelne Seite des Textes.
      *
-     * pdftotext trennt Seiten mit Form-Feed (\f). Diese Methode
-     * nutzt das, um jede Seite einzeln zu bewerten.
+     * pdftotext beendet jede Seite mit einem Form-Feed (\f). Diese Methode
+     * nutzt das, um jede Seite einzeln zu bewerten ({@see PDFHelper::textPages()}).
      *
      * @param string $text Der gesamte extrahierte Text
      * @param string $language Die verwendete Sprache
-     * @return array{scores: float[], averageScore: float, lowQualityPages: int[]}
+     * @return array{scores: float[], averageScore: float, lowQualityPages: list<int>}
      */
     public static function calculatePageQualityScores(string $text, string $language): array {
-        $pages = explode("\f", $text);
+        $pages = PDFHelper::textPages($text);
         $scores = [];
         $lowQualityPages = [];
         $threshold = (float) (\PDFToolkit\Config\Config::getInstance()->getConfig('PDFSettings', 'quality_threshold') ?? 60.0);

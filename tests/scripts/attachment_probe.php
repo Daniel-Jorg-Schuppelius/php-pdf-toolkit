@@ -6,7 +6,7 @@
  * voran; die Konfiguration loest den Namen in diesem frischen Prozess auf.
  *
  * Aufruf: php attachment_probe.php <pdf> <zielordner>
- * Ausgabe: eine JSON-Zeile mit zugferd, invoice, names und files.
+ * Ausgabe: eine JSON-Zeile mit zugferd, invoice, failure, names und files.
  */
 
 declare(strict_types=1);
@@ -21,7 +21,8 @@ $reader = new ZugferdReader;
 
 echo json_encode([
     'zugferd' => $reader->isZugferdPdf($pdf),
-    'invoice' => $reader->extractInvoice($pdf),
+    'invoice' => $reader->extractInvoice($pdf, $failure),
+    'failure' => $failure?->value,
     'names' => $reader->listAttachments($pdf),
     'files' => PDFAttachmentHelper::extractAll($pdf, $target),
 ], JSON_THROW_ON_ERROR), "\n";

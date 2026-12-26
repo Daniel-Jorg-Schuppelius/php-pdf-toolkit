@@ -248,4 +248,23 @@ HTML;
             @unlink($outputPath);
         }
     }
+
+    public function test_script_aus_dem_html_kommt_nicht_in_die_pdf(): void {
+        $content = PDFContent::fromHtml('<html><body><p>Text</p><script type="text/javascript">app.alert("Hallo");</script></body></html>');
+
+        $pdf = (string) $this->writer->createPdfString($content);
+        $this->assertStringStartsWith('%PDF', $pdf);
+        $this->assertStringNotContainsString('/JavaScript', $pdf);
+
+        // Nur auf ausdrücklichen Wunsch, wie beim WkhtmltopdfWriter
+        $this->assertStringContainsString('/JavaScript', (string) $this->writer->createPdfString($content, ['disable_javascript' => false]));
+    }
+
+    public function test_eingebettetes_php_laeuft_nicht(): void {
+        $marker = $this->tempDir . '/dompdf-php-' . bin2hex(random_bytes(6));
+        $content = PDFContent::fromHtml('<html><body><p>Text</p><script type="text/php">touch("' . $marker . '");</script></body></html>');
+
+        $this->assertNotNull($this->writer->createPdfString($content, ['disable_javascript' => false]));
+        $this->assertFileDoesNotExist($marker);
+    }
 }

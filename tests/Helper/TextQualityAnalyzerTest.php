@@ -118,4 +118,14 @@ final class TextQualityAnalyzerTest extends BaseTestCase {
             $this->assertStringStartsWith('Textqualitaet: Text nicht in Woerter zerlegbar', (string) $probe['message'], $case);
         }
     }
+
+    /** pdftotext beendet auch die letzte Seite mit einem Seitenvorschub. */
+    public function test_seitenbewertung_zaehlt_nur_seiten_des_dokuments(): void {
+        $page = "Sehr geehrte Damen und Herren, wir liefern die bestellte Ware am Montag und danken für Ihren Auftrag.\n";
+
+        $result = TextQualityAnalyzer::calculatePageQualityScores($page . "\f\f" . $page . "\f", 'deu');
+
+        $this->assertCount(3, $result['scores']);
+        $this->assertSame([2], $result['lowQualityPages']);
+    }
 }

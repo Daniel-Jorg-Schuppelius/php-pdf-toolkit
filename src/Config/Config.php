@@ -98,6 +98,23 @@ final class Config extends ConfigAbstract {
         $this->commandBuilder = new CommandBuilder($this->configLoader);
     }
 
+    /**
+     * Grenzwert aus `PDFSettings`. Ein unbrauchbarer Wert (keine Zahl, unter 1) gilt
+     * als Vorgabe: Eine Grenze lässt sich anheben, nicht durch einen Tippfehler abschalten.
+     */
+    public function positiveInt(string $key, int $default): int {
+        $configured = $this->getConfig('PDFSettings', $key);
+        if ($configured === null) {
+            return $default;
+        }
+        if (!is_numeric($configured) || (int) $configured < 1) {
+            self::logWarning("PDFSettings.{$key} ist keine positive Zahl, es gilt die Vorgabe", ['value' => $configured, 'default' => $default]);
+            return $default;
+        }
+
+        return (int) $configured;
+    }
+
     // ----------------------------------------------------------
     //          Kommandos
     // ----------------------------------------------------------

@@ -24,6 +24,10 @@ use TCPDF;
  *
  * Programmatische PDF-Erstellung mit reinem PHP.
  * Sehr flexibel, unterstützt komplexe Layouts und Formulare.
+ *
+ * Lokale Bilddateien aus dem HTML lädt er seit 0.44.0 nur aus den Ordnern der
+ * Option 'chroot' (Pfad oder Liste, dieselbe Option wie beim DompdfWriter), ohne
+ * sie keine. Vorher hob der Rückfall von Dompdf auf TCPDF dessen Sperre auf.
  */
 final class TcpdfWriter implements PDFWriterInterface {
     use ErrorLog;
@@ -117,7 +121,7 @@ final class TcpdfWriter implements PDFWriterInterface {
         $unit = $options['unit'] ?? 'mm';
         $format = $options['paper_size'] ?? 'A4';
 
-        $pdf = new TCPDF($orientation, $unit, $format, true, 'UTF-8', false);
+        $pdf = new ConfinedTcpdf($this->imageRoots($options), $orientation, $unit, $format);
 
         // Metadaten setzen
         if ($title = $content->getTitle()) {
@@ -151,6 +155,22 @@ final class TcpdfWriter implements PDFWriterInterface {
         $pdf->SetFont($fontFamily, '', $fontSize);
 
         return $pdf;
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     * @return list<string> vorhandene Ordner aus 'chroot', aufgelöst
+     */
+    private function imageRoots(array $options): array {
+        $roots = [];
+        foreach ((array) ($options['chroot'] ?? []) as $directory) {
+            $root = is_string($directory) && $directory !== '' ? realpath($directory) : false;
+            if ($root !== false) {
+                $roots[] = $root;
+            }
+        }
+
+        return $roots;
     }
 
     /**

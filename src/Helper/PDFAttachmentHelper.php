@@ -16,6 +16,7 @@ use CommonToolkit\Helper\FileSystem\{File, Folder};
 use CommonToolkit\Helper\{Platform, Shell};
 use ERRORToolkit\Traits\ErrorLog;
 use PDFToolkit\Config\Config;
+use PDFToolkit\Enums\AttachmentFailure;
 
 /**
  * Eingebettete Dateien (Anhänge, EmbeddedFiles) einer PDF: auflisten und
@@ -38,22 +39,29 @@ final class PDFAttachmentHelper {
      * @return list<string> leer, wenn es keine gibt oder pdfdetach fehlt
      */
     public static function list(string $pdfPath): array {
+        return self::names($pdfPath) ?? [];
+    }
+
+    /**
+     * @return list<string>|null null, wenn sich die Anhänge nicht auflisten ließen
+     */
+    private static function names(string $pdfPath): ?array {
         $config = Config::getInstance();
         if (!$config->isExecutableAvailable('pdfdetach-list')) {
             self::logError('pdfdetach ist nicht konfiguriert oder nicht verfügbar');
-            return [];
+            return null;
         }
         $command = $config->buildCommand('pdfdetach-list', ['[PDF-FILE]' => $pdfPath]);
         if ($command === null) {
             self::logError('Konnte pdfdetach-Befehl nicht erstellen');
-            return [];
+            return null;
         }
 
         $output = [];
         $returnCode = 0;
         if (!Shell::executeShellCommand($command . ' 2>&1', $output, $returnCode, timeout: ToolTimeout::PROBE) || $returnCode !== 0) {
             self::logError('pdfdetach -list fehlgeschlagen', ['returnCode' => $returnCode, 'output' => implode("\n", $output)]);
-            return [];
+            return null;
         }
 
         return self::parseList($output);
@@ -84,22 +92,30 @@ final class PDFAttachmentHelper {
      * Löst alle eingebetteten Dateien in einen Ordner, jede nach ihrer Nummer
      * ({@see extractOne()}) als "attachment-001.bin", "attachment-002.bin", ...
      * Der eingebettete Name stammt aus der PDF und bestimmt keinen Pfad; er
-     * steht an derselben Stelle in {@see list()}.
+     * steht an derselben Stelle in {@see list()}. Seit 0.44.0 dürfen alle
+     * zusammen höchstens {@see AttachmentLimit::maxBytes()} belegen.
      *
+     * @param AttachmentFailure|null $failure Referenz: warum das Ergebnis leer ist; null = es gibt keine Anhänge
+     * @param-out AttachmentFailure|null $failure
      * @return list<string> Pfade in der Reihenfolge der Datei; leer ohne Anhänge oder
      *                      wenn sich einer nicht lösen ließ (dann bleibt keine Datei zurück)
      */
-    public static function extractAll(string $pdfPath, string $outputDir): array {
-        $names = self::list($pdfPath);
-        if ($names === []) {
+    public static function extractAll(string $pdfPath, string $outputDir, ?AttachmentFailure &$failure = null): array {
+        $names = self::names($pdfPath);
+        $failure = $names === null ? AttachmentFailure::Unreadable : null;
+        if ($names === null || $names === []) {
             return [];
         }
 
         Folder::create($outputDir, 0700);
         $files = [];
+        $remaining = AttachmentLimit::maxBytes();
         foreach (array_keys($names) as $index) {
+            if ($index > 0) {
+                $remaining -= File::size($files[$index - 1]);
+            }
             $files[] = $path = sprintf('%s/attachment-%03d.bin', $outputDir, $index + 1);
-            if (!self::extractOne($pdfPath, $index + 1, $path)) {
+            if (!self::extractOne($pdfPath, $index + 1, $path, $remaining, $failure)) {
                 foreach (array_filter($files, File::exists(...)) as $written) {
                     File::delete($written);
                 }
@@ -121,23 +137,47 @@ final class PDFAttachmentHelper {
      * `pdfdetach -saveall` hängt das nicht an popplers eigenem Schutz gegen
      * Pfadanteile im Namen (erst ab 24.03, und nur ein Präfixvergleich).
      *
-     * @return bool true, wenn die Datei danach unter $targetPath liegt (seit 0.34.0)
+     * @param int|null $maxBytes Höchstgröße der entpackten Datei; null = {@see AttachmentLimit::maxBytes()} (seit 0.44.0)
+     * @param AttachmentFailure|null $failure Referenz: Grund, wenn die Datei fehlt, sonst null
+     * @param-out AttachmentFailure|null $failure
+     * @return bool true, wenn die Datei danach unter $targetPath liegt (seit 0.34.0); eine
+     *              zu große oder unvollständige bleibt nicht liegen
      */
-    public static function extractOne(string $pdfPath, int $number, string $targetPath): bool {
+    public static function extractOne(string $pdfPath, int $number, string $targetPath, ?int $maxBytes = null, ?AttachmentFailure &$failure = null): bool {
+        $failure = AttachmentFailure::Unreadable;
+        $maxBytes ??= AttachmentLimit::maxBytes();
         $command = Config::getInstance()->buildCommand(self::SAVE_ONE_COMMAND, ['[NUMBER]' => (string) $number, '[OUTPUT-FILE]' => $targetPath, '[PDF-FILE]' => $pdfPath]);
         if ($command === null) {
             self::logError(self::SAVE_ONE_COMMAND . ' ist nicht konfiguriert');
             return false;
         }
 
+        $existed = File::exists($targetPath);
         $output = [];
         $returnCode = 0;
-        if (!Shell::executeShellCommand($command . ' 2>&1', $output, $returnCode, timeout: ToolTimeout::forSize($pdfPath)) || $returnCode !== 0) {
-            self::logError("pdfdetach für Anhang {$number} fehlgeschlagen (Exit {$returnCode}): " . implode(' ', array_slice($output, -3)));
+        // Der Rückgabewert wird hier ausgewertet: An der Größengrenze beendet der Kernel pdfdetach
+        $ran = Shell::executeShellCommand(AttachmentLimit::shellPrefix($maxBytes) . $command . ' 2>&1', $output, $returnCode, expectedResultCode: null, timeout: ToolTimeout::forSize($pdfPath));
+        clearstatcache(true, $targetPath);
+        $written = File::exists($targetPath);
+
+        if ($written && File::size($targetPath) > $maxBytes) {
+            $failure = AttachmentFailure::TooLarge;
+            self::logError("Anhang {$number} ist entpackt größer als {$maxBytes} Bytes und wird nicht entnommen", ['path' => $pdfPath]);
+            File::delete($targetPath);
             return false;
         }
+        if (!$ran || $returnCode !== 0) {
+            self::logError("pdfdetach für Anhang {$number} fehlgeschlagen (Exit {$returnCode}): " . implode(' ', array_slice($output, -3)));
+            if ($written && !$existed) {
+                File::delete($targetPath);
+            }
+            return false;
+        }
+        if ($written) {
+            $failure = null;
+        }
 
-        return File::exists($targetPath);
+        return $written;
     }
 
     /**

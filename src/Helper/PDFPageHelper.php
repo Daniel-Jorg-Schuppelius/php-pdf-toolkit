@@ -16,6 +16,7 @@ use CommonToolkit\Helper\Data\NumberHelper;
 use CommonToolkit\Helper\FileSystem\{File, Folder};
 use CommonToolkit\Helper\{Platform, Shell};
 use ERRORToolkit\Traits\ErrorLog;
+use GdImage;
 use PDFToolkit\Config\Config;
 use PDFToolkit\Enums\PdfToolNote;
 
@@ -34,6 +35,9 @@ final class PDFPageHelper {
 
     /** Mehr Miniaturen fragt kein Dialog ab; darüber liefert thumbnails() die ersten */
     public const MAX_THUMBNAILS = 300;
+
+    /** Reicht für jeden Strich: pdftoppm glättet, auch feine Linien färben einen Bildpunkt */
+    private const int BLANK_CHECK_DPI = 36;
 
     /** Seiten je Blatt, die page-nup.js kennt; 1 legt jede Seite allein auf das Blatt (Seitengröße ändern) */
     public const NUP_PER_SHEET = [1, 2, 4, 6, 8, 9, 12, 16];
@@ -389,7 +393,7 @@ final class PDFPageHelper {
      *
      * @param int $dpi Auflösung des Ergebnisses; wird gesenkt, wenn eine Seite sonst über {@see RasterLimit::maxPixels()} läge
      * @param float $threshold Helligkeit 0..1, unter der ein Bildpunkt schwarz wird
-     * @return int|null Seitenzahl des Ergebnisses, null bei Fehler
+     * @return int|null Seitenzahl des Ergebnisses, null bei Fehler, auch über {@see RasterLimit::maxPages()} Seiten
      */
     public static function toBlackAndWhite(string $inputPath, string $outputPath, int $dpi = 600, float $threshold = 0.5): ?int {
         if (!PDFHelper::isValidPdf($inputPath)) {
@@ -406,9 +410,10 @@ final class PDFPageHelper {
         }
 
         $pageCount = PDFHelper::getPageCount($inputPath);
-        $effectiveDpi = $pageCount > 0 ? RasterLimit::dpiFor($inputPath, (float) $dpi) : null;
+        $reason = 'Seitenzahl nicht lesbar';
+        $effectiveDpi = $pageCount > 0 ? RasterLimit::dpiFor($inputPath, (float) $dpi, error: $reason) : null;
         if ($effectiveDpi === null) {
-            self::logError('Seiten nicht rasterbar', ['path' => $inputPath, 'pages' => $pageCount]);
+            self::logError('Seiten nicht rasterbar', ['path' => $inputPath, 'pages' => $pageCount, 'reason' => $reason]);
             return null;
         }
         // Ganze Zahl: aus ihr rechnet das Skript die Seitenmaße zurück
@@ -549,7 +554,49 @@ final class PDFPageHelper {
             return [];
         }
 
-        return self::renderPages($inputPath, $outputDir, 'png', max(12, min(72, $dpi)), 1, min($count, max(1, $maxPages)), cropBox: true);
+        return self::renderPages($inputPath, $outputDir, 'png', max(12, min(72, $dpi)), 1, min($count, max(1, $maxPages), RasterLimit::maxPages()), cropBox: true);
+    }
+
+    /**
+     * Seiten, auf denen nichts zu sehen ist: Ihr Bild hat durchgehend eine Farbe.
+     * Ein Scan einer leeren Seite gehört wegen seines Rauschens nicht dazu.
+     *
+     * @return list<int>|null Seitennummern (1-basiert); null, wenn sich nicht rastern lässt
+     */
+    public static function blankPages(string $inputPath): ?array {
+        $tempDir = TempPath::directory('blank_pages');
+        try {
+            $files = self::renderPages($inputPath, $tempDir, dpi: self::BLANK_CHECK_DPI);
+            $blank = [];
+            foreach ($files as $index => $file) {
+                $image = imagecreatefrompng($file);
+                if ($image === false) {
+                    return self::logErrorAndReturn(null, 'Seitenbild nicht lesbar', ['path' => $inputPath, 'page' => $index + 1]);
+                }
+                if (self::hasSingleColor($image)) {
+                    $blank[] = $index + 1;
+                }
+            }
+
+            return $files === [] ? null : $blank;
+        } finally {
+            Folder::delete($tempDir, true);
+        }
+    }
+
+    private static function hasSingleColor(GdImage $image): bool {
+        $width = imagesx($image);
+        $height = imagesy($image);
+        $color = imagecolorat($image, 0, 0);
+        for ($y = 0; $y < $height; $y++) {
+            for ($x = 0; $x < $width; $x++) {
+                if (imagecolorat($image, $x, $y) !== $color) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -559,7 +606,8 @@ final class PDFPageHelper {
      * Pixel: Wäre eine Seite des Bereichs mit $dpi größer (gemessen an der
      * größeren von MediaBox und CropBox), läuft der ganze Bereich mit
      * entsprechend geringerer Auflösung; sind die Seitenmaße nicht lesbar,
-     * wird nichts gerastert.
+     * wird nichts gerastert. Ebenso ein Bereich über {@see RasterLimit::maxPages()}
+     * Seiten: in kleineren Bereichen nacheinander aufrufen.
      *
      * @param string $outputDir Verzeichnis (wird angelegt)
      * @param string $format png oder jpeg
@@ -598,9 +646,9 @@ final class PDFPageHelper {
         }
 
         // Pixelgrenze: eine übergroße MediaBox hinter einer A4-CropBox kostete sonst Gigabytes
-        $rasterDpi = RasterLimit::dpiFor($inputPath, max(12, min(600, $dpi)), $firstPage, $lastPage);
+        $rasterDpi = RasterLimit::dpiFor($inputPath, max(12, min(600, $dpi)), $firstPage, $lastPage, $reason);
         if ($rasterDpi === null) {
-            self::logError('Seiten werden nicht gerastert (Seitenmaße nicht lesbar oder zu groß)', ['path' => $inputPath, 'first' => $firstPage, 'last' => $lastPage]);
+            self::logError('Seiten werden nicht gerastert', ['path' => $inputPath, 'first' => $firstPage, 'last' => $lastPage, 'reason' => $reason]);
             return [];
         }
 

@@ -17,6 +17,7 @@ use PDFToolkit\Enums\PDFWriterType;
 use PDFToolkit\Writers\TcpdfWriter;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\Contracts\BaseTestCase;
+use Tests\Helper\PdfProbe;
 
 final class TcpdfWriterTest extends BaseTestCase {
     private TcpdfWriter $writer;
@@ -278,5 +279,42 @@ HTML;
         } finally {
             @unlink($outputPath);
         }
+    }
+
+    public function test_lokale_bilder_nur_aus_genannten_ordnern(): void {
+        // Im Arbeitsverzeichnis: Dort liest TCPDF 7 von sich aus
+        $directory = 'var/tcpdf-bild-' . bin2hex(random_bytes(6));
+        mkdir($directory . '/daneben', 0700, true);
+        $root = (string) realpath($directory);
+        try {
+            $image = imagecreatetruecolor(60, 40);
+            imagefilledrectangle($image, 0, 0, 59, 39, (int) imagecolorallocate($image, 200, 10, 10));
+            imagepng($image, $root . '/bild.png');
+            $svg = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="60" height="40"><image xlink:href="' . $root . '/bild.png" width="60" height="40"/></svg>';
+            file_put_contents($root . '/bild.svg', $svg);
+            $sources = [
+                'absolut' => $root . '/bild.png',
+                'file' => 'file://' . $root . '/bild.png',
+                'relativ' => $directory . '/bild.png',
+                'svg' => $root . '/bild.svg',
+                'svg in data' => 'data:image/svg+xml;base64,' . base64_encode($svg),
+            ];
+
+            foreach ($sources as $name => $source) {
+                $this->assertSame(0, $this->countImages($source), $name . ' ohne Freigabe');
+                $this->assertSame(0, $this->countImages($source, $root . '/daneben'), $name . ' mit anderem Ordner');
+                $this->assertSame(1, $this->countImages($source, $root), $name . ' mit Freigabe');
+            }
+            $this->assertSame(1, $this->countImages('data:image/png;base64,' . base64_encode((string) file_get_contents($root . '/bild.png'))), 'Eingebettete Bilder gehen immer');
+        } finally {
+            PdfProbe::removeDir($root);
+        }
+    }
+
+    private function countImages(string $source, ?string $chroot = null): int {
+        $pdf = $this->writer->createPdfString(PDFContent::fromHtml('<html><body><p>Text</p><img src="' . $source . '"></body></html>'), $chroot === null ? [] : ['chroot' => $chroot]);
+        $this->assertNotNull($pdf, 'Das übrige Dokument entsteht trotzdem');
+
+        return substr_count($pdf, '/Subtype /Image');
     }
 }

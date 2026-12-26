@@ -20,7 +20,8 @@ use PDFToolkit\Config\Config;
 use PDFToolkit\Contracts\PDFReaderInterface;
 use PDFToolkit\Entities\PDFDocument;
 use PDFToolkit\Enums\PDFReaderType;
-use PDFToolkit\Helper\{PDFHelper, PDFSplitHelper, TempPath, TextQualityAnalyzer};
+use PDFToolkit\Helper\{PDFHelper, PDFPageHelper, PDFRedactHelper, PDFSplitHelper, RasterLimit, TempPath, TextQualityAnalyzer};
+use PDFToolkit\Readers\TesseractReader;
 
 /**
  * Registry für PDF-Reader (Singleton).
@@ -36,6 +37,13 @@ use PDFToolkit\Helper\{PDFHelper, PDFSplitHelper, TempPath, TextQualityAnalyzer}
  */
 final class PDFReaderRegistry {
     use ErrorLog;
+
+    /**
+     * So viele gescheiterte OCR-Läufe je Dokument, dann gelten die übrigen Seiten als
+     * nicht lesbar. Reicht, um eine einzelne Seite unter 1000 einzukreisen; scheitert
+     * jede (Sprachdaten fehlen), bliebe es sonst bei zwei Läufen je Seite.
+     */
+    private const int MAX_FAILED_OCR_RUNS = 12;
 
     private static ?self $instance = null;
 
@@ -236,6 +244,11 @@ final class PDFReaderRegistry {
      * OCR wird nur verwendet, wenn kein eingebetteter Text vorhanden ist
      * oder wenn die Textqualität unter einem Schwellwert liegt.
      *
+     * Trägt nur ein Teil der Seiten Text (Anschreiben vor einem Scan), liest die OCR
+     * seit 0.44.0 die übrigen nach: Der Text enthält alle Seiten in ihrer Reihenfolge,
+     * je mit Seitenvorschub beendet, isScanned ist dann true und der Reader bleibt
+     * pdftotext. Das gilt nicht mit 'preferredReader' und wenn PDFBox den Text liefert.
+     *
      * @param string $pdfPath Pfad zur PDF-Datei
      * @param array<string, mixed> $options Optionen:
      *   - 'language': Sprache für OCR (z.B. 'deu+eng')
@@ -247,7 +260,8 @@ final class PDFReaderRegistry {
      *                        Bei Erfolg wird sofort das Ergebnis zurückgegeben.
      *                        Bei Fehler/nicht verfügbar: normaler Ablauf als Fallback.
      * @return PDFDocument Ohne Text sagt {@see PDFDocument::ocrFailed()}, ob die Texterkennung
-     *                     scheiterte oder das Dokument keine Schrift trägt
+     *                     scheiterte oder das Dokument keine Schrift trägt; mit Text nennt
+     *                     {@see PDFDocument::unreadPages()} Seiten, die sich nicht nachlesen ließen
      * @throws InvalidArgumentException wenn die Datei nicht existiert
      */
     public function extractText(string $pdfPath, array $options = []): PDFDocument {
@@ -277,6 +291,7 @@ final class PDFReaderRegistry {
             $textResult = $this->extractWithTextReaders($pdfPath, $options);
 
             if ($textResult !== null) {
+                $withoutText = $this->pagesWithoutText($textResult);
                 // Qualitätsprüfung durchführen wenn aktiviert
                 if ($qualityCheck && $textResult->hasText()) {
                     $language = $options['language'] ?? Config::getInstance()->getConfig('PDFSettings', 'tesseract_lang') ?? 'deu+eng';
@@ -287,7 +302,8 @@ final class PDFReaderRegistry {
                     if ($qualityScore < $qualityThreshold) {
                         $this->logInfo("Text quality below threshold ($qualityScore < $qualityThreshold), trying OCR fallback");
 
-                        $ocrResult = $this->extractWithOcrReaders($pdfPath, $options);
+                        // Ohne forceOcr läse OCRmyPDF nur die Scans, die Seiten mit Text fehlten
+                        $ocrResult = $this->extractWithOcrReaders($pdfPath, $withoutText === [] ? $options : ['forceOcr' => true] + $options);
 
                         if ($ocrResult !== null && $ocrResult->hasText()) {
                             $ocrScore = TextQualityAnalyzer::calculateQualityScore($ocrResult->text, $language);
@@ -303,7 +319,7 @@ final class PDFReaderRegistry {
                     }
                 }
 
-                return $textResult;
+                return $withoutText === [] ? $textResult : $this->completeByOcr($textResult, $withoutText, $options);
             }
         } else {
             // Kein eingebetteter Text oder OCR erzwungen -> OCR verwenden
@@ -432,6 +448,185 @@ final class PDFReaderRegistry {
     }
 
     /**
+     * Seiten ohne brauchbare Textebene: ohne jedes Zeichen oder mit so wenigen, dass
+     * sie zu einem Stempel auf einem Bild gehören können. "Anlage 1" auf einer Seite
+     * ohne Bild ist deren ganzer Text.
+     *
+     * @return list<int> Seitennummern (1-basiert), leer auch, wenn sich der Text keinen Seiten zuordnen lässt
+     */
+    private function pagesWithoutText(PDFDocument $document): array {
+        if ($document->reader !== PDFReaderType::Pdftotext || $document->text === null) {
+            return [];
+        }
+
+        $pages = PDFHelper::textPages($document->text);
+        $empty = [];
+        $sparse = [];
+        foreach ($pages as $index => $text) {
+            $chars = PDFHelper::countEmbeddedChars($text);
+            if ($chars === 0) {
+                $empty[] = $index + 1;
+            } elseif ($chars < PDFHelper::MIN_EMBEDDED_CHARS) {
+                $sparse[] = $index + 1;
+            }
+        }
+        if ($sparse !== [] && PDFRedactHelper::hasImages($document->sourcePath, $sparse)) {
+            $sparse = array_filter($sparse, static fn (int $page): bool => PDFRedactHelper::hasImages($document->sourcePath, [$page]));
+        } else {
+            $sparse = [];
+        }
+
+        $wanted = [...$empty, ...$sparse];
+        sort($wanted);
+        if ($wanted !== [] && PDFHelper::getPageCount($document->sourcePath) !== count($pages)) {
+            return $this->logWarningAndReturn([], "Seiten des Texts passen nicht zur Seitenzahl, keine OCR einzelner Seiten: {$document->sourcePath}");
+        }
+
+        return $wanted;
+    }
+
+    /**
+     * Ergänzt den Text um Seiten, die nur ein Bild tragen.
+     *
+     * @param non-empty-list<int> $pages {@see pagesWithoutText()}
+     * @param array<string, mixed> $options
+     */
+    private function completeByOcr(PDFDocument $document, array $pages, array $options): PDFDocument {
+        $this->logInfo('Seiten ohne Textebene werden per OCR gelesen: ' . implode(', ', $pages) . " in {$document->sourcePath}");
+
+        $recognized = $this->ocrPages($document->sourcePath, $pages, $options);
+        $textPages = PDFHelper::textPages((string) $document->text);
+        $ocrPages = [];
+        foreach ($recognized as $page => $text) {
+            if ($text !== null && $text !== '' && PDFHelper::countEmbeddedChars($text) >= PDFHelper::countEmbeddedChars($textPages[$page - 1])) {
+                $textPages[$page - 1] = $text;
+                $ocrPages[] = $page;
+            }
+        }
+        $unread = array_keys($recognized, null, true);
+        if ($unread !== []) {
+            $this->logWarning('Seiten ohne Textebene nicht lesbar: ' . implode(', ', $unread) . " in {$document->sourcePath}");
+        }
+
+        return new PDFDocument(
+            text: implode("\f", $textPages) . "\f",
+            reader: $document->reader,
+            isScanned: $ocrPages !== [],
+            sourcePath: $document->sourcePath,
+            metadata: array_filter([PDFDocument::META_OCR_PAGES => $ocrPages, PDFDocument::META_UNREAD_PAGES => $unread]),
+        );
+    }
+
+    /**
+     * Texterkennung für einzelne Seiten eines Dokuments. Für leere Seiten läuft sie nicht
+     * an: Ohne Text versuchen die Reader alle Einstellungen, das dauert Sekunden je Seite.
+     *
+     * @param non-empty-list<int> $pages
+     * @param array<string, mixed> $options
+     * @return array<int, string|null> Seite -> Text, '' = keine Schrift, null = nicht lesbar
+     */
+    private function ocrPages(string $pdfPath, array $pages, array $options): array {
+        $recognized = array_fill_keys($pages, null);
+        if (RasterLimit::pageLimitError($pdfPath, count($pages)) !== null) {
+            return $recognized;
+        }
+
+        $blank = $this->blankPagesOf($pdfPath, $pages);
+        $printed = array_values(array_diff($pages, $blank));
+        $failedRuns = 0;
+
+        return array_replace(
+            $recognized,
+            array_fill_keys($blank, ''),
+            $printed === [] ? [] : $this->recognizePages($pdfPath, $printed, $options, $failedRuns),
+        );
+    }
+
+    /**
+     * @param non-empty-list<int> $pages
+     * @return list<int> die leeren unter $pages ({@see PDFPageHelper::blankPages()})
+     */
+    private function blankPagesOf(string $pdfPath, array $pages): array {
+        $tempDir = TempPath::directory('ocr_pages');
+        try {
+            $pageSet = $tempDir . '/pages.pdf';
+            if (!PDFSplitHelper::extractPageSet($pdfPath, $pageSet, $pages)) {
+                return [];
+            }
+
+            return array_map(static fn (int $position): int => $pages[$position - 1], PDFPageHelper::blankPages($pageSet) ?? []);
+        } finally {
+            Folder::delete($tempDir, true);
+        }
+    }
+
+    /**
+     * Alle Seiten in einem Lauf: Die OCR-Reader verteilen sie auf die Kerne. Scheitert eine
+     * Seite, liefern sie kein Teilergebnis; dann laufen beide Hälften für sich, bis die Seite
+     * allein dasteht.
+     *
+     * @param non-empty-list<int> $pages
+     * @param array<string, mixed> $options
+     * @param int $failedRuns Referenz: gescheiterte Läufe, höchstens {@see MAX_FAILED_OCR_RUNS}
+     * @return array<int, string|null> wie {@see ocrPages()}
+     */
+    private function recognizePages(string $pdfPath, array $pages, array $options, int &$failedRuns): array {
+        if ($failedRuns < self::MAX_FAILED_OCR_RUNS) {
+            $texts = $this->recognizePageSet($pdfPath, $pages, $options);
+            if ($texts !== null) {
+                return array_combine($pages, $texts);
+            }
+            $failedRuns++;
+        }
+        if (count($pages) === 1 || $failedRuns >= self::MAX_FAILED_OCR_RUNS) {
+            return array_fill_keys($pages, null);
+        }
+
+        $recognized = [];
+        foreach (array_chunk($pages, intdiv(count($pages) + 1, 2)) as $half) {
+            $recognized += $this->recognizePages($pdfPath, $half, $options, $failedRuns);
+        }
+
+        return $recognized;
+    }
+
+    /**
+     * @param non-empty-list<int> $pages
+     * @param array<string, mixed> $options
+     * @return list<string>|null Text je Seite in der Reihenfolge von $pages; null, wenn eine scheiterte
+     */
+    private function recognizePageSet(string $pdfPath, array $pages, array $options): ?array {
+        // Privates Arbeitsverzeichnis: die Einzelseiten sind Dokumentinhalt
+        $tempDir = TempPath::directory('ocr_pages');
+        try {
+            $pageSet = $tempDir . '/pages.pdf';
+            if (!PDFSplitHelper::extractPageSet($pdfPath, $pageSet, $pages)) {
+                return null;
+            }
+
+            // forceOcr: OCRmyPDF überginge sonst Seiten mit einem Stempel als Textebene
+            $failed = false;
+            $result = $this->extractWithOcrReaders($pageSet, ['forceOcr' => true] + $options, $failed);
+            if ($result === null || $result->text === null) {
+                return $failed ? null : array_fill(0, count($pages), '');
+            }
+
+            $texts = count($pages) === 1 ? [$result->text] : explode($result->reader === PDFReaderType::Tesseract ? TesseractReader::PAGE_SEPARATOR : "\f", $result->text);
+            if (count($texts) === count($pages) + 1 && trim((string) end($texts)) === '') {
+                // pdftotext beendet auch die letzte Seite mit einem Seitenvorschub, die Beilage von OCRmyPDF nicht
+                array_pop($texts);
+            }
+            if (count($texts) !== count($pages)) {
+                return $this->logWarningAndReturn(null, 'OCR-Text lässt sich den Seiten nicht zuordnen: ' . implode(', ', $pages) . " in {$pdfPath}");
+            }
+
+            return array_map(static fn (string $text): string => trim($text, " \n\r\t\v\0\f"), $texts);
+        } finally {
+            Folder::delete($tempDir, true);
+        }
+    }
+
+    /**
      * Extrahiert Text mit selektivem seitenweisen OCR-Fallback.
      *
      * Kombiniert Text-Reader und OCR-Reader auf Seitenebene:
@@ -440,8 +635,9 @@ final class PDFReaderRegistry {
      * 3. Nur für Seiten mit niedriger Qualität: OCR-Fallback
      * 4. Merge der besten Ergebnisse pro Seite
      *
-     * Voraussetzung: pdftk muss verfügbar sein (für Seiten-Extraktion).
-     * Wenn pdftk nicht verfügbar ist, wird auf den normalen extractText() Fallback zurückgegriffen.
+     * Ist mehr als die Hälfte der Seiten schlecht oder lassen sich keine Seiten
+     * herauslösen ({@see PDFSplitHelper::isPageExtractionAvailable()}), liest die OCR das
+     * ganze Dokument. Findet sie nichts, bleibt es beim Ergebnis von {@see extractText()}.
      *
      * @param string $pdfPath Pfad zur PDF-Datei
      * @param array<string, mixed> $options Optionen (wie bei extractText)
@@ -462,6 +658,13 @@ final class PDFReaderRegistry {
         $language = $options['language'] ?? Config::getInstance()->getConfig('PDFSettings', 'tesseract_lang') ?? 'deu+eng';
         $qualityThreshold = $options['qualityThreshold'] ?? $this->getQualityThresholdSetting();
 
+        // Text in Seiten aufteilen; PDFBox liefert keine Seitenvorschübe
+        $textPages = PDFHelper::textPages((string) $textResult->text);
+        if (count($textPages) !== PDFHelper::getPageCount($pdfPath)) {
+            $this->logDebug('Text pages do not match the page count, no selective OCR');
+            return $this->extractText($pdfPath, $options);
+        }
+
         // Seitenweise Qualitätsbewertung
         $pageScores = TextQualityAnalyzer::calculatePageQualityScores($textResult->text, $language);
         $lowQualityPages = $pageScores['lowQualityPages'];
@@ -471,10 +674,9 @@ final class PDFReaderRegistry {
             return $textResult;
         }
 
-        // pdftk muss verfügbar sein für Seiten-Extraktion
-        if (!PDFSplitHelper::isAvailable()) {
-            $this->logDebug("pdftk not available, falling back to full OCR");
-            return $this->extractText($pdfPath, $options);
+        if (!PDFSplitHelper::isPageExtractionAvailable()) {
+            $this->logDebug("No tool to extract pages, falling back to full OCR");
+            return $this->extractByFullOcr($pdfPath, $options);
         }
 
         $totalPages = count($pageScores['scores']);
@@ -486,7 +688,7 @@ final class PDFReaderRegistry {
                 count($lowQualityPages),
                 $totalPages
             ));
-            return $this->extractText($pdfPath, $options);
+            return $this->extractByFullOcr($pdfPath, $options);
         }
 
         $this->logInfo(sprintf(
@@ -496,66 +698,47 @@ final class PDFReaderRegistry {
             implode(', ', $lowQualityPages)
         ));
 
-        // Text in Seiten aufteilen
-        $textPages = explode("\f", $textResult->text);
         $ocrUsed = false;
-        // Privates Arbeitsverzeichnis: die Einzelseiten sind Dokumentinhalt
-        $tempDir = TempPath::directory('selective_ocr');
-
-        try {
-            foreach ($lowQualityPages as $pageNum) {
-                $pageIndex = $pageNum - 1; // 0-basiert
-
-                if ($pageIndex >= count($textPages)) {
-                    continue;
-                }
-
-                // Einzelne Seite als PDF extrahieren
-                $pagePdf = $tempDir . "/page_{$pageNum}.pdf";
-                if (!PDFSplitHelper::extractPages($pdfPath, $pagePdf, $pageNum, $pageNum)) {
-                    $this->logDebug("Could not extract page $pageNum for selective OCR");
-                    continue;
-                }
-
-                // OCR für diese einzelne Seite
-                $ocrResult = $this->extractWithOcrReaders($pagePdf, $options);
-                if ($ocrResult !== null && $ocrResult->hasText()) {
-                    $ocrScore = TextQualityAnalyzer::calculateQualityScore($ocrResult->text, $language);
-                    $originalScore = $pageScores['scores'][$pageIndex] ?? 0.0;
-
-                    if ($ocrScore > $originalScore) {
-                        $this->logDebug(sprintf(
-                            "Page %d: OCR better (%.2f > %.2f), replacing",
-                            $pageNum,
-                            $ocrScore,
-                            $originalScore
-                        ));
-                        $textPages[$pageIndex] = trim($ocrResult->text);
-                        $ocrUsed = true;
-                    } else {
-                        $this->logDebug(sprintf(
-                            "Page %d: Original text still better (%.2f >= %.2f)",
-                            $pageNum,
-                            $originalScore,
-                            $ocrScore
-                        ));
-                    }
-                }
+        $unread = [];
+        $withoutText = $this->pagesWithoutText($textResult);
+        foreach ($this->ocrPages($pdfPath, $lowQualityPages, $options) as $pageNum => $ocrText) {
+            if ($ocrText === null && in_array($pageNum, $withoutText, true)) {
+                $unread[] = $pageNum;
             }
-        } finally {
-            Folder::delete($tempDir, true);
+            if ($ocrText === null || $ocrText === '') {
+                continue;
+            }
+
+            $ocrScore = TextQualityAnalyzer::calculateQualityScore($ocrText, $language);
+            $originalScore = $pageScores['scores'][$pageNum - 1];
+            if ($ocrScore > $originalScore) {
+                $this->logDebug(sprintf("Page %d: OCR better (%.2f > %.2f), replacing", $pageNum, $ocrScore, $originalScore));
+                $textPages[$pageNum - 1] = $ocrText;
+                $ocrUsed = true;
+            } else {
+                $this->logDebug(sprintf("Page %d: Original text still better (%.2f >= %.2f)", $pageNum, $originalScore, $ocrScore));
+            }
         }
 
-        // Seiten mit Form-Feed wieder zusammensetzen
-        $mergedText = implode("\f", $textPages);
-
         return new PDFDocument(
-            text: $mergedText,
+            text: implode("\f", $textPages) . "\f",
             reader: $ocrUsed ? null : $textResult->reader,
             isScanned: $ocrUsed,
             sourcePath: $pdfPath,
-            metadata: ['selectiveOcr' => $ocrUsed, 'lowQualityPages' => $lowQualityPages]
+            metadata: ['selectiveOcr' => $ocrUsed, 'lowQualityPages' => $lowQualityPages] + array_filter([PDFDocument::META_UNREAD_PAGES => $unread])
         );
+    }
+
+    /**
+     * OCR für das ganze Dokument. Findet sie nichts, bleibt die Textebene: Sonst gingen
+     * mit einer gescheiterten Seite auch die lesbaren verloren.
+     *
+     * @param array<string, mixed> $options
+     */
+    private function extractByFullOcr(string $pdfPath, array $options): PDFDocument {
+        $ocrResult = $this->extractText($pdfPath, ['forceOcr' => true] + $options);
+
+        return $ocrResult->hasText() ? $ocrResult : $this->extractText($pdfPath, $options);
     }
 
     /**
