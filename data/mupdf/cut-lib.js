@@ -142,7 +142,7 @@ function sameLooks(before, after) {
 // Koordinaten der Anzeige: sichtbare Seite, y nach unten.
 function pageMarks(doc, index) {
     var page = doc.loadPage(index);
-    var view = typeof page.getBounds === "function" ? page.getBounds() : page.bound();
+    var view = viewOf(page);
     var marks = { view: view, inside: 0, outside: 0, place: 0, tone: 0, looks: [], grow: [0, 0, 0, 0], strays: [] };
 
     // paint = [Farbwerte, Deckkraft, Strich]
@@ -502,9 +502,8 @@ function erasesPixels(page) {
 // Schwaerzt Rechtecke der Anzeige ohne schwarze Flaeche; images, lines und text
 // wie bei redactOutside()
 function redactAreas(doc, index, page, areas, images, lines, text) {
-    var unit = lookup(page, "UserUnit");
-    var scale = isMissing(unit) || !(unit.valueOf() > 0) ? 1 : unit.valueOf();
     var loaded = doc.loadPage(index);
+    var scale = viewScale(page, viewOf(loaded));
     for (var s = 0; s < areas.length; s++) {
         var annot = loaded.createAnnotation("Redact");
         annot.setRect([0, 0, 1, 1]);

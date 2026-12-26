@@ -1171,6 +1171,22 @@ function userRect(page, rect) {
     return user;
 }
 
+// Sichtbare Seite in den Koordinaten, in denen MuPDF sie zeichnet
+function viewOf(page) {
+    return typeof page.getBounds === "function" ? page.getBounds() : page.bound();
+}
+
+// Punkte der Anzeige je Einheit der Seite; view = ihr Rahmen laut MuPDF. Die
+// UserUnit rechnet es erst nach 1.19 in seine Koordinaten ein: Welche gilt, zeigt
+// die Groesse der Seite.
+function viewScale(page, view) {
+    var unit = lookup(page, "UserUnit");
+    var scale = isMissing(unit) || !(unit.valueOf() > 0) ? 1 : unit.valueOf();
+    var box = toRect(lookup(page, "MediaBox")) === null ? [0, 0, 612, 792] : visibleBox(page);
+    var ratio = (view[2] - view[0] + view[3] - view[1]) / (box[2] - box[0] + box[3] - box[1]);
+    return Math.abs(ratio - scale) < Math.abs(ratio - 1) ? scale : 1;
+}
+
 // Setzt /Rect der zuletzt angelegten Anmerkung
 function placeRedaction(doc, page, user) {
     var annots = page.get("Annots");

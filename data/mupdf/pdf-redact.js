@@ -434,9 +434,8 @@ if (NEEDLES.length > 0) {
 // Scans), ohne Leerzeichen.
 function countLetters(index, rects) {
     var page = doc.loadPage(index);
-    var view = typeof page.getBounds === "function" ? page.getBounds() : page.bound();
-    var unit = lookup(doc.findPage(index), "UserUnit");
-    var scale = isMissing(unit) || !(unit.valueOf() > 0) ? 1 : unit.valueOf();
+    var view = viewOf(page);
+    var scale = viewScale(doc.findPage(index), view);
     var letters = { all: {}, under: {} };
 
     function covered(m) {
