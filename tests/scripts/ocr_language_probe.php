@@ -18,11 +18,11 @@ use PDFToolkit\Helper\{OcrCache, TesseractDataHelper};
 use PDFToolkit\Readers\TesseractReader;
 
 OcrCache::configure(enabled: false);
-TesseractDataHelper::configure($argv[2], false);
+TesseractDataHelper::configure($_SERVER['argv'][2], false);
 $reader = new TesseractReader;
 $texts = [];
-foreach (array_slice($argv, 3) as $language) {
-    $text = $reader->extractTextFromImage($argv[1], ['language' => $language, 'qualityCheck' => false]);
+foreach (array_slice($_SERVER['argv'], 3) as $language) {
+    $text = $reader->extractTextFromImage($_SERVER['argv'][1], ['language' => $language, 'qualityCheck' => false]);
     $texts[$language] = $text === null ? null : trim($text);
 }
 

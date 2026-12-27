@@ -55,7 +55,7 @@ final readonly class GlyphLayerResult {
     }
 
     /**
-     * @return array{glyphs: int, unnamed: int, unnamedShare: float}
+     * @return array{glyphs: int, unnamed: int, unnamedShare: float, pages: int, unreliablePages: list<int>}
      */
     public function stats(): array {
         return [

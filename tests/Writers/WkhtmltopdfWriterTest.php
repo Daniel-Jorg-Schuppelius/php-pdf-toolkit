@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace Tests\Writers;
 
 use CommonToolkit\Helper\FileSystem\Folder;
+use CommonToolkit\Helper\Platform;
 use PDFToolkit\Entities\PDFContent;
 use PDFToolkit\Enums\PDFWriterType;
 use PDFToolkit\Writers\{DompdfWriter, WkhtmltopdfWriter};
@@ -47,8 +48,7 @@ final class WkhtmltopdfWriterTest extends BaseTestCase {
     }
 
     public function test_is_available_returns_bool(): void {
-        // wkhtmltopdf ist ein externes Tool, also prüfen wir nur den Rückgabetyp
-        $this->assertIsBool($this->writer->isAvailable());
+        $this->assertSame(Platform::findExecutable('wkhtmltopdf') !== null, $this->writer->isAvailable());
     }
 
     public function test_can_handle_returns_correct_value(): void {
@@ -81,7 +81,7 @@ final class WkhtmltopdfWriterTest extends BaseTestCase {
             $this->assertGreaterThan(0, filesize($outputPath));
 
             // Prüfe PDF-Header
-            $pdfContent = file_get_contents($outputPath);
+            $pdfContent = (string) file_get_contents($outputPath);
             $this->assertStringStartsWith('%PDF-', $pdfContent);
         } finally {
             @unlink($outputPath);

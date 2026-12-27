@@ -364,7 +364,7 @@ final class PDFPageHelperTest extends BaseTestCase {
 
         // Seitenmaße bleiben (A4), auf ganze Bildpunkte bei 150 dpi genau
         $info = (string) shell_exec('pdfinfo ' . escapeshellarg($output));
-        $this->assertSame(1, preg_match('/Page size:\s+([\d.]+) x ([\d.]+) pts/', $info, $m));
+        $this->assertTrue(preg_match('/Page size:\s+([\d.]+) x ([\d.]+) pts/', $info, $m) === 1, $info);
         $this->assertEqualsWithDelta(595.0, (float) $m[1], 1.0);
         $this->assertEqualsWithDelta(842.0, (float) $m[2], 1.0);
 

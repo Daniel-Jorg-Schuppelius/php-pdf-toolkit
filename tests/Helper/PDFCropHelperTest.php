@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace Tests\Helper;
 
+use CommonToolkit\Helper\Platform;
 use PDFToolkit\Helper\PDFCropHelper;
 use Tests\Contracts\BaseTestCase;
 
@@ -643,6 +644,6 @@ final class PDFCropHelperTest extends BaseTestCase {
     // ===================================================================
 
     public function test_is_available_returns_bool(): void {
-        $this->assertIsBool(PDFCropHelper::isAvailable());
+        $this->assertSame(Platform::findExecutable('gs') !== null, PDFCropHelper::isAvailable());
     }
 }

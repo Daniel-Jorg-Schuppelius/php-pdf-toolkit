@@ -97,7 +97,7 @@ class PDFOcrHelperTest extends BaseTestCase {
 
         $forced = $dir . '/force-pages.pdf';
         $messages = null;
-        $this->assertTrue(PDFOcrHelper::makeSearchable($combined, $forced, true, 'deu', 6, null, $messages, [1]), 'ocrmypdf: ' . implode("\n", $messages ?? []));
+        $this->assertTrue(PDFOcrHelper::makeSearchable($combined, $forced, true, 'deu', 6, null, $messages, [1]), 'ocrmypdf: ' . implode("\n", $messages));
         $this->assertStringContainsString('KONTOAUSZUG', PdfProbe::pageText($forced, 1), 'Die Vektorseite wurde erkannt');
         $this->assertSame(1, PdfProbe::imageCount($forced, 1), 'und dafuer gerastert');
         $this->assertStringContainsString('P1-R1C1', PdfProbe::pageText($forced, 2));
@@ -129,7 +129,7 @@ class PDFOcrHelperTest extends BaseTestCase {
         $messages = null;
         $ok = PDFOcrHelper::makeSearchable($scan, $output, sidecarPath: $sidecar, messages: $messages);
 
-        $this->assertTrue($ok, 'ocrmypdf: ' . implode("\n", $messages ?? []));
+        $this->assertTrue($ok, 'ocrmypdf: ' . implode("\n", $messages));
         $this->assertTrue(PDFHelper::hasEmbeddedText($output), 'Ausgabe traegt eine Textebene');
         $this->assertStringContainsString('4711', (string) file_get_contents($sidecar));
         $this->assertStringContainsString('KONTOAUSZUG', (string) file_get_contents($sidecar));
@@ -167,7 +167,7 @@ class PDFOcrHelperTest extends BaseTestCase {
         $output = $this->tempFiles[] = sys_get_temp_dir() . '/pdftk-ocrhelper-' . bin2hex(random_bytes(8)) . '.pdf';
         $sidecar = $this->tempFiles[] = $output . '.txt';
         $messages = null;
-        $this->assertTrue(PDFOcrHelper::makeSearchable($scan, $output, sidecarPath: $sidecar, messages: $messages), 'ocrmypdf: ' . implode("\n", $messages ?? []));
+        $this->assertTrue(PDFOcrHelper::makeSearchable($scan, $output, sidecarPath: $sidecar, messages: $messages), 'ocrmypdf: ' . implode("\n", $messages));
 
         $text = (string) file_get_contents($sidecar);
         $this->assertStringContainsString('Kontoauszug', $text, 'Die gedrehte Seite wurde aufrecht gelesen');
@@ -193,7 +193,7 @@ class PDFOcrHelperTest extends BaseTestCase {
         $sidecar = $this->tempFiles[] = $output . '.txt';
         $messages = null;
         $skipped = null;
-        $this->assertTrue(PDFOcrHelper::makeSearchable($photo, $output, false, 'deu', null, $sidecar, $messages, null, $skipped), 'ocrmypdf: ' . implode("\n", $messages ?? []));
+        $this->assertTrue(PDFOcrHelper::makeSearchable($photo, $output, false, 'deu', null, $sidecar, $messages, null, $skipped), 'ocrmypdf: ' . implode("\n", $messages));
 
         $this->assertSame([], $skipped);
         $this->assertStringContainsString('Musterstrasse', (string) file_get_contents($sidecar), 'Die Textausgabe stammt vom lesbaren Lauf');

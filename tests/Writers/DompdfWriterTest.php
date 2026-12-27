@@ -71,7 +71,7 @@ final class DompdfWriterTest extends BaseTestCase {
             $this->assertGreaterThan(0, filesize($outputPath));
 
             // Prüfe PDF-Header
-            $pdfContent = file_get_contents($outputPath);
+            $pdfContent = (string) file_get_contents($outputPath);
             $this->assertStringStartsWith('%PDF-', $pdfContent);
         } finally {
             @unlink($outputPath);

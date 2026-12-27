@@ -233,12 +233,18 @@ final class PDFRedactImagesTest extends BaseTestCase {
 
     /** Bilder und Masken, die der Inhalt zeigt */
     private function drawnImages(string $pdf): int {
-        return preg_match_all('/^\s*\d+\s+\d+\s+\w+\s/m', (string) shell_exec('pdfimages -list ' . escapeshellarg($pdf)));
+        $count = preg_match_all('/^\s*\d+\s+\d+\s+\w+\s/m', (string) shell_exec('pdfimages -list ' . escapeshellarg($pdf)));
+        $this->assertNotFalse($count);
+
+        return $count;
     }
 
     /** Bildobjekte, die in der Datei stehen, gleich ob etwas auf sie zeigt */
     private function storedImages(string $pdf): int {
-        return preg_match_all('~/Subtype\s*/Image\b~', (string) shell_exec('mutool show ' . escapeshellarg($pdf) . ' grep'));
+        $count = preg_match_all('~/Subtype\s*/Image\b~', (string) shell_exec('mutool show ' . escapeshellarg($pdf) . ' grep'));
+        $this->assertNotFalse($count);
+
+        return $count;
     }
 
     /**

@@ -58,7 +58,7 @@ final class FontDataHelperTest extends BaseTestCase {
             $this->markTestSkipped('K_PATH_FONTS wird nur für TCPDF 7 gesetzt.');
         }
 
-        $this->assertTrue(defined('K_PATH_FONTS'), 'bootstrap_fonts.php muss K_PATH_FONTS setzen');
+        $this->assertArrayHasKey('K_PATH_FONTS', get_defined_constants(), 'bootstrap_fonts.php muss K_PATH_FONTS setzen');
         $this->assertDirectoryExists(FontDataHelper::getActiveFontPath() . '/core');
     }
 

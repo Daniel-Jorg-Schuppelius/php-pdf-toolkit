@@ -112,7 +112,7 @@ final class PdfProbe {
             3 => '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
         ];
         $kids = [];
-        foreach (array_values($pages) as $index => $page) {
+        foreach ($pages as $index => $page) {
             $pageObject = 4 + 2 * $index;
             $kids[] = "$pageObject 0 R";
             $content = sprintf('BT /F1 24 Tf 72 720 Td (Seite %d) Tj ET', $index + 1);
@@ -280,7 +280,7 @@ final class PdfProbe {
         $key = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
         $test->assertNotFalse($key, 'Schlüssel nicht erzeugt');
         $csr = openssl_csr_new(['commonName' => 'Test Signer'], $key);
-        $test->assertNotFalse($csr);
+        $test->assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
         $cert = openssl_csr_sign($csr, null, $key, 1);
         $test->assertNotFalse($cert);
         openssl_x509_export($cert, $certPem);

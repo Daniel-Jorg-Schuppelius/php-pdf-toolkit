@@ -16,7 +16,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use PDFToolkit\Helper\PDFAttachmentHelper;
 use PDFToolkit\Readers\ZugferdReader;
 
-[, $pdf, $target] = $argv;
+[, $pdf, $target] = $_SERVER['argv'];
 $reader = new ZugferdReader;
 
 echo json_encode([

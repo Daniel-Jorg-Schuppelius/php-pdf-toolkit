@@ -27,7 +27,7 @@ final readonly class PDFReadings {
      * @param array<string, PDFDocument> $documents Schlüssel der Optionen => Dokument
      * @param list<WordBox>|null $wordBoxes null, wenn keine Wortboxen gelesen wurden
      * @param array{glyphsSeen: int, glyphsMapped: int, consistency: float, learnCoverage: float, spaceChar: ?string}|null $cipherMapStats {@see \PDFToolkit\Helper\PDFTextProvider::cipherMapStats()}
-     * @param array{glyphs: int, unnamed: int, unnamedShare: float}|null $glyphLayerStats {@see \PDFToolkit\Helper\PDFTextProvider::glyphLayerStats()}
+     * @param array{glyphs: int, unnamed: int, unnamedShare: float, pages?: int, unreliablePages?: list<int>}|null $glyphLayerStats {@see \PDFToolkit\Helper\PDFTextProvider::glyphLayerStats()}
      */
     public function __construct(
         public array $texts = [],
@@ -45,7 +45,7 @@ final readonly class PDFReadings {
      * Für JSON: Dokumente und Wortboxen als Arrays, ohne Pfad. Beim Schreiben
      * JSON_PRESERVE_ZERO_FRACTION setzen, sonst wird ein Anteil 0.0 zu 0.
      *
-     * @return array{texts: array<string, ?string>, documents: array<string, array<string, mixed>>, wordBoxes: list<array<string, mixed>>|null, cipherMapStats: array{glyphsSeen: int, glyphsMapped: int, consistency: float, learnCoverage: float, spaceChar: ?string}|null, glyphLayerStats: array{glyphs: int, unnamed: int, unnamedShare: float}|null}
+     * @return array{texts: array<string, ?string>, documents: array<string, array<string, mixed>>, wordBoxes: list<array<string, mixed>>|null, cipherMapStats: array{glyphsSeen: int, glyphsMapped: int, consistency: float, learnCoverage: float, spaceChar: ?string}|null, glyphLayerStats: array{glyphs: int, unnamed: int, unnamedShare: float, pages?: int, unreliablePages?: list<int>}|null}
      */
     public function toArray(): array {
         return [
@@ -113,8 +113,9 @@ final readonly class PDFReadings {
 
     /**
      * Statistik der Glyphennamen-Ebene aus einem Mitschnitt; unvollständig = keine.
+     * Die Seitenangaben fehlen in älteren Mitschnitten und bleiben dann weg.
      *
-     * @return array{glyphs: int, unnamed: int, unnamedShare: float}|null
+     * @return array{glyphs: int, unnamed: int, unnamedShare: float, pages?: int, unreliablePages?: list<int>}|null
      */
     private static function glyphLayerStatsFrom(mixed $data): ?array {
         if (!is_array($data)) {
@@ -126,10 +127,18 @@ final readonly class PDFReadings {
             }
         }
 
-        return [
+        $stats = [
             'glyphs' => (int) $data['glyphs'],
             'unnamed' => (int) $data['unnamed'],
             'unnamedShare' => (float) $data['unnamedShare'],
         ];
+        if (is_numeric($data['pages'] ?? null)) {
+            $stats['pages'] = (int) $data['pages'];
+        }
+        if (is_array($data['unreliablePages'] ?? null)) {
+            $stats['unreliablePages'] = array_values(array_map(intval(...), array_filter($data['unreliablePages'], is_numeric(...))));
+        }
+
+        return $stats;
     }
 }

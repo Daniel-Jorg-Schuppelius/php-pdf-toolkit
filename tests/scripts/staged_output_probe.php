@@ -15,4 +15,4 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use PDFToolkit\Helper\StagedOutput;
 
 // Aufruf: staged_output_probe.php <fertige datei> <ziel>
-echo json_encode(['ok' => @StagedOutput::deliver($argv[1], $argv[2])], JSON_THROW_ON_ERROR), "\n";
+echo json_encode(['ok' => @StagedOutput::deliver($_SERVER['argv'][1], $_SERVER['argv'][2])], JSON_THROW_ON_ERROR), "\n";

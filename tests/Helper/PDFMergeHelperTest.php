@@ -46,7 +46,7 @@ final class PDFMergeHelperTest extends BaseTestCase {
         $second = PagesProbe::build($this->file('zwei'), ['links', 'note', 'form']);
         // /Type ist an einer Anmerkung freigestellt; pdfunite ließ solche Verknüpfungen zurück
         file_put_contents($second, str_replace('/Type /Annot /Subtype /Link', '            /Subtype /Link', (string) file_get_contents($second)));
-        $expected = PDFPageExtrasHelper::inspect($first)['annotations'] + PDFPageExtrasHelper::inspect($second)['annotations'];
+        $expected = $this->annotations($first) + $this->annotations($second);
         $output = $this->file('zusammen');
 
         $this->assertTrue(PDFMergeHelper::merge([$first, $second], $output, $notes));
@@ -109,7 +109,7 @@ final class PDFMergeHelperTest extends BaseTestCase {
 
         $output = $this->file('zusammen');
         $this->assertSame(['ok' => true, 'notes' => []], $this->merge($output, $plain, $plain));
-        $this->assertSame(8, PDFPageExtrasHelper::inspect($output)['annotations'] ?? null);
+        $this->assertSame(8, $this->annotations($output));
         $this->assertSame(['ok' => true, 'notes' => []], $this->merge($output, $layered, $plain));
         $this->assertSame(1, PDFPageExtrasHelper::inspect($output)['hiddenLayers'] ?? null);
 
@@ -134,6 +134,13 @@ final class PDFMergeHelperTest extends BaseTestCase {
     private function standIn(string $tool, string $script): void {
         file_put_contents("{$this->workDir}/bin/{$tool}", "#!/bin/sh\n{$script}\n");
         chmod("{$this->workDir}/bin/{$tool}", 0755);
+    }
+
+    private function annotations(string $pdf): int {
+        $extras = PDFPageExtrasHelper::inspect($pdf);
+        $this->assertNotNull($extras);
+
+        return $extras['annotations'];
     }
 
     private function file(string $name): string {

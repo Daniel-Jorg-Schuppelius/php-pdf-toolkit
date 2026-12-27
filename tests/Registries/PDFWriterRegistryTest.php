@@ -14,6 +14,7 @@ namespace Tests\Registries;
 
 use ERRORToolkit\LoggerRegistry;
 use InvalidArgumentException;
+use PDFToolkit\Contracts\PDFWriterInterface;
 use PDFToolkit\Entities\PDFContent;
 use PDFToolkit\Enums\PDFWriterType;
 use PDFToolkit\Registries\PDFWriterRegistry;
@@ -50,6 +51,7 @@ final class PDFWriterRegistryTest extends BaseTestCase {
      * veraltet, solange er in der Liste steht.
      */
     public function test_eingebaute_schreiber_sind_nicht_veraltet(): void {
+        /** @var list<class-string<PDFWriterInterface>> $classes */
         $classes = (new \ReflectionClass(PDFWriterRegistry::class))->getProperty('writerClasses')->getValue();
         $deprecated = array_values(array_filter(
             $classes,
@@ -155,7 +157,6 @@ final class PDFWriterRegistryTest extends BaseTestCase {
     public function test_get_writer_info(): void {
         $info = $this->registry->getWriterInfo();
 
-        $this->assertIsArray($info);
         $this->assertNotEmpty($info);
 
         foreach ($info as $writerInfo) {
@@ -240,7 +241,7 @@ final class PDFWriterRegistryTest extends BaseTestCase {
             $this->assertFileExists($outputPath);
 
             // PDF-Signatur prüfen
-            $pdfContent = file_get_contents($outputPath);
+            $pdfContent = (string) file_get_contents($outputPath);
             $this->assertStringStartsWith('%PDF-', $pdfContent);
         } finally {
             @unlink($outputPath);

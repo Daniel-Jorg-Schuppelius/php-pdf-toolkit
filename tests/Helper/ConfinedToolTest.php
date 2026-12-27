@@ -79,6 +79,8 @@ final class ConfinedToolTest extends BaseTestCase {
         $directory = $run->directory();
         $this->assertNotNull($directory);
         $replacements = $run->replacements();
+        $this->assertIsString($replacements['[INPUT]']);
+        $this->assertIsString($replacements['[OUTPUT]']);
 
         $this->assertStringStartsWith($directory . '/', $replacements['[INPUT]']);
         $this->assertFileEquals($input, $replacements['[INPUT]']);
@@ -99,7 +101,9 @@ final class ConfinedToolTest extends BaseTestCase {
         file_put_contents($target, '');
 
         $run = ConfinedTool::open(['[OUTPUT]' => $target], [], root: $this->tempDir);
-        file_put_contents($run->replacements()['[OUTPUT]'], 'neu');
+        $output = $run->replacements()['[OUTPUT]'];
+        $this->assertIsString($output);
+        file_put_contents($output, 'neu');
         $run->commit();
         $run->close();
 

@@ -17,7 +17,7 @@ use PDFToolkit\Helper\{PDFCropHelper, PDFMergeHelper, PDFMetadataHelper, PDFOcrH
 
 // Aufruf: output_probe.php <quelle.pdf> <ordner>
 // Lässt jede Methode, die eine PDF schreibt, einmal auf ein vorhandenes und einmal auf ein neues Ziel los
-[, $source, $directory] = $argv;
+[, $source, $directory] = $_SERVER['argv'];
 
 $writers = [
     'cropToBox' => static fn (string $out): bool => PDFCropHelper::cropToBox($source, $out, 0, 0, 200, 200),

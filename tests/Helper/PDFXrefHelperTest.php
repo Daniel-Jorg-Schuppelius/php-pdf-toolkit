@@ -185,7 +185,7 @@ final class PDFXrefHelperTest extends BaseTestCase {
             $out .= "{$number} 0 obj\n{$body}\nendobj\n";
         }
 
-        return $out . $this->table(strlen($out), $offsets, max(array_keys($objects)) + 1, $trailerExtra);
+        return $out . $this->table(strlen($out), $offsets, max(0, ...array_keys($objects)) + 1, $trailerExtra);
     }
 
     private function withRegexOffsets(string $pdf): string {
@@ -197,7 +197,7 @@ final class PDFXrefHelperTest extends BaseTestCase {
         foreach ($matches as $match) {
             $offsets[(int) $match[2][0]] = $match[2][1];
         }
-        preg_match('#trailer\n<< /Size (\d+)#', $pdf, $size);
+        $this->assertTrue(preg_match('#trailer\n<< /Size (\d+)#', $pdf, $size) === 1);
 
         return $body . $this->table(strlen($body), $offsets, (int) $size[1]);
     }

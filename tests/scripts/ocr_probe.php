@@ -18,7 +18,7 @@ use PDFToolkit\Entities\WordBox;
 use PDFToolkit\Helper\{OcrCache, PDFTextProvider};
 use PDFToolkit\Readers\TesseractReader;
 
-[, $pdf, $cache] = $argv;
+[, $pdf, $cache] = $_SERVER['argv'];
 OcrCache::configure(directory: $cache);
 $provider = new PDFTextProvider($pdf);
 

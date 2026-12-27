@@ -16,7 +16,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use PDFToolkit\Helper\OcrCache;
 use PDFToolkit\Registries\PDFReaderRegistry;
 
-[, $method, $pdf] = $argv;
+[, $method, $pdf] = $_SERVER['argv'];
 OcrCache::configure(enabled: false);
 $registry = PDFReaderRegistry::getInstance();
 $document = $method === 'extractText'

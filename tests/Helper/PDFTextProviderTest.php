@@ -440,7 +440,7 @@ final class PDFTextProviderTest extends BaseTestCase {
             texts: ['raw' => "Zeile 1\nZeile 2", 'rowaligned' => null],
             documents: ['doc:textonly' => new PDFDocument('Zeile 1', PDFReaderType::Pdftotext, false, '/kunde/auszug.pdf', ['selectiveOcr' => false])],
             wordBoxes: [new WordBox(2, 0.5, 0.5, 0.1, 0.02, 'Betrag', 91.5)],
-            glyphLayerStats: ['glyphs' => 10, 'unnamed' => 0, 'unnamedShare' => 0.0],
+            glyphLayerStats: ['glyphs' => 10, 'unnamed' => 0, 'unnamedShare' => 0.0, 'pages' => 3, 'unreliablePages' => [2, 3]],
         );
 
         // JSON_PRESERVE_ZERO_FRACTION: ein Anteil 0.0 bleibt eine Kommazahl
@@ -454,6 +454,8 @@ final class PDFTextProviderTest extends BaseTestCase {
         $this->assertEquals($readings->wordBoxes, $back->wordBoxes);
         $this->assertSame($readings->glyphLayerStats, $back->glyphLayerStats);
         $this->assertNull($back->cipherMapStats);
+        $old = ['glyphs' => 10, 'unnamed' => 0, 'unnamedShare' => 0.0];
+        $this->assertSame($old, PDFReadings::fromArray(['glyphLayerStats' => $old], '/p.pdf')->glyphLayerStats, 'älterer Mitschnitt ohne Seitenangaben');
         $this->assertNull(PDFReadings::fromArray(['glyphLayerStats' => ['glyphs' => 1]], '/p.pdf')->glyphLayerStats, 'unvollständige Statistik gilt nicht');
         $this->assertFalse($back->isEmpty());
         $this->assertTrue((new PDFReadings)->isEmpty());

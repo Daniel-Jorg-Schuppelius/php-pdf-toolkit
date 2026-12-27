@@ -201,7 +201,7 @@ final class PDFAComplianceHelperTest extends BaseTestCase {
         $this->assertNotSame('', $confirmed->engineVersion);
         $this->assertSame('2b', $confirmed->declaredLevel, 'OCRmyPDF kennzeichnet als PDF/A-2b');
         $this->assertSame('2b', $confirmed->level);
-        $this->assertTrue($confirmed->compliant, json_encode($confirmed->toArray()));
+        $this->assertTrue($confirmed->compliant, json_encode($confirmed->toArray()) ?: '');
         $this->assertSame([], $confirmed->issues);
 
         $rejected = PDFAComplianceHelper::verify($plain);

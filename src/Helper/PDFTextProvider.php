@@ -70,7 +70,7 @@ final class PDFTextProvider {
     /** @var array{glyphsSeen: int, glyphsMapped: int, consistency: float, learnCoverage: float, spaceChar: ?string}|null Statistik der Cipher-Map aus dem Mitschnitt */
     private ?array $replayCipherMapStats = null;
 
-    /** @var array{glyphs: int, unnamed: int, unnamedShare: float}|null Statistik der Glyphennamen-Ebene aus dem Mitschnitt */
+    /** @var array{glyphs: int, unnamed: int, unnamedShare: float, pages?: int, unreliablePages?: list<int>}|null Statistik der Glyphennamen-Ebene aus dem Mitschnitt */
     private ?array $replayGlyphLayerStats = null;
 
     /**
@@ -444,7 +444,7 @@ final class PDFTextProvider {
     /**
      * Statistik der zuletzt gebauten Glyphennamen-Ebene ({@see glyphNameText()}).
      *
-     * @return array{glyphs: int, unnamed: int, unnamedShare: float}|null
+     * @return array{glyphs: int, unnamed: int, unnamedShare: float, pages?: int, unreliablePages?: list<int>}|null
      */
     public function glyphLayerStats(): ?array {
         return $this->glyphLayer?->stats() ?? $this->replayGlyphLayerStats;

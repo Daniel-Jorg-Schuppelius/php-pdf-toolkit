@@ -16,6 +16,6 @@ use PDFToolkit\Enums\PdfToolNote;
 use PDFToolkit\Helper\PDFMergeHelper;
 
 // Aufruf: merge_probe.php <ausgabe> <pdf> <pdf> [...]
-$ok = PDFMergeHelper::merge(array_slice($argv, 2), $argv[1], $notes);
+$ok = PDFMergeHelper::merge(array_slice($_SERVER['argv'], 2), $_SERVER['argv'][1], $notes);
 
 echo json_encode(['ok' => $ok, 'notes' => array_map(static fn (PdfToolNote $note): string => $note->value, $notes)], JSON_THROW_ON_ERROR), "\n";

@@ -217,11 +217,15 @@ final class PDFContentTest extends BaseTestCase {
     public function test_content_is_readonly(): void {
         $content = PDFContent::fromHtml('<p>Test</p>');
 
-        // PHP 8.2 readonly class verhindert Änderungen
-        // Wir prüfen nur, dass die Klasse wie erwartet funktioniert
-        $this->assertIsString($content->content);
-        $this->assertIsString($content->type);
-        $this->assertIsArray($content->metadata);
+        foreach (['content' => 'anders', 'type' => PDFContent::TYPE_TEXT, 'metadata' => ['title' => 'anders']] as $property => $value) {
+            try {
+                (new \ReflectionProperty($content, $property))->setValue($content, $value);
+                $this->fail("$property lässt sich überschreiben");
+            } catch (\Error $e) {
+                $this->assertStringContainsString('readonly', $e->getMessage());
+            }
+        }
+        $this->assertSame(['<p>Test</p>', PDFContent::TYPE_HTML, []], [$content->content, $content->type, $content->metadata]);
     }
 
     public function test_empty_html_content(): void {

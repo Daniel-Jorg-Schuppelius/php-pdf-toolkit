@@ -17,8 +17,8 @@ use PDFToolkit\Readers\OcrMyPDFReader;
 use PDFToolkit\Registries\PDFReaderRegistry;
 
 // Aufruf: ocr_skip_probe.php <helper|reader|registry> <pdf> <ausgabe> [seiten]
-[, $mode, $pdf, $output] = $argv;
-$pages = isset($argv[4]) ? array_map('intval', explode(',', $argv[4])) : null;
+[, $mode, $pdf, $output] = $_SERVER['argv'];
+$pages = isset($_SERVER['argv'][4]) ? array_map('intval', explode(',', $_SERVER['argv'][4])) : null;
 $options = ['language' => 'eng', 'qualityCheck' => false];
 OcrCache::configure(enabled: false);
 
@@ -34,4 +34,5 @@ echo json_encode(match ($mode) {
 
         return ['text' => $document->text, 'ocrFailed' => $document->ocrFailed(), 'metadata' => $document->metadata];
     })(),
+    default => throw new InvalidArgumentException("Unbekannter Modus: {$mode}"),
 }, JSON_THROW_ON_ERROR), "\n";

@@ -261,7 +261,7 @@ ParallelShell::configure(null); // back to the default
 
 The limit applies to every OCR path of the package (`TesseractReader`, `TesseractPageOcr`, `PDFOcrHelper`, `OcrMyPDFReader`) and to the OCRmyPDF runs of `PDFOptimizeHelper`. The result is the same, only slower. The time limits above stay as they are: they already allow for one page after the other.
 
-`phpstan.neon.dist` includes the common-toolkit rule that reports direct process calls (`exec`, `proc_open`, backticks, Symfony Process …) outside `Shell`.
+`phpstan.neon.dist` includes the common-toolkit rule that reports direct process calls (`exec`, `proc_open`, backticks, Symfony Process …) outside `Shell`; the tests are analysed too, but exempt from this rule.
 
 ### Attachment limits (since 0.44.0)
 

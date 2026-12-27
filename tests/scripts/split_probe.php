@@ -15,4 +15,4 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use PDFToolkit\Helper\PDFSplitHelper;
 
 // Aufruf: split_probe.php <pdf> <ordner>
-echo json_encode(array_map('basename', PDFSplitHelper::splitToPages($argv[1], $argv[2])), JSON_THROW_ON_ERROR), "\n";
+echo json_encode(array_map('basename', PDFSplitHelper::splitToPages($_SERVER['argv'][1], $_SERVER['argv'][2])), JSON_THROW_ON_ERROR), "\n";

@@ -38,13 +38,14 @@ final class PDFReaderRegistryTest extends BaseTestCase {
 
     public function test_count_returns_integer(): void {
         $registry = PDFReaderRegistry::getInstance();
-        $this->assertIsInt($registry->count());
+        $available = array_filter($registry->getReaderInfo(), static fn (array $entry): bool => $entry['available']);
+        $this->assertSame(count($available), $registry->count());
     }
 
     public function test_get_available_reader_types_returns_array(): void {
         $registry = PDFReaderRegistry::getInstance();
         $types = $registry->getAvailableReaderTypes();
-        $this->assertIsArray($types);
+        $this->assertCount($registry->count(), $types);
         foreach ($types as $type) {
             $this->assertInstanceOf(PDFReaderType::class, $type);
         }
@@ -90,7 +91,7 @@ final class PDFReaderRegistryTest extends BaseTestCase {
 
         $this->assertInstanceOf(PDFDocument::class, $doc);
         $this->assertNotEmpty($doc->text);
-        $this->assertGreaterThan(50, strlen($doc->text), 'PDF sollte Text enthalten');
+        $this->assertGreaterThan(50, strlen((string) $doc->text), 'PDF sollte Text enthalten');
     }
 
     public function test_extract_text_returns_correct_reader(): void {
@@ -135,7 +136,7 @@ final class PDFReaderRegistryTest extends BaseTestCase {
 
         $this->assertInstanceOf(PDFDocument::class, $doc);
         // Test-PDF sollte erwarteten Inhalt enthalten
-        $this->assertStringContainsString('PHP PDF Toolkit Test Document', $doc->text);
+        $this->assertStringContainsString('PHP PDF Toolkit Test Document', (string) $doc->text);
     }
 
     public function test_extract_text_from_scanned_pdf_with_ocr(): void {
@@ -157,7 +158,7 @@ final class PDFReaderRegistryTest extends BaseTestCase {
 
         $this->assertInstanceOf(PDFDocument::class, $doc);
         $this->assertTrue($doc->isScanned, 'PDF sollte als gescannt erkannt werden');
-        $this->assertStringContainsString('PHP PDF Toolkit', $doc->text);
+        $this->assertStringContainsString('PHP PDF Toolkit', (string) $doc->text);
     }
 
     public function test_scanned_pdf_uses_ocr_reader(): void {

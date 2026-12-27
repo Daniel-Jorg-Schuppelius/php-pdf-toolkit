@@ -57,7 +57,7 @@ final class PagesProbe {
     public static function write(string $path, array $objects): string {
         $probe = new self;
         $probe->objects = $objects;
-        $probe->next = max(array_keys($objects)) + 1;
+        $probe->next = max(0, ...array_keys($objects)) + 1;
         file_put_contents($path, $probe->file(1));
 
         return $path;

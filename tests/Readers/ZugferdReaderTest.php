@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace Tests\Readers;
 
 use CommonToolkit\Helper\Data\StringHelper;
+use CommonToolkit\Helper\Platform;
 use PDFToolkit\Readers\ZugferdReader;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Contracts\BaseTestCase;
@@ -28,8 +29,7 @@ class ZugferdReaderTest extends BaseTestCase {
     }
 
     public function test_is_available_returns_bool(): void {
-        $result = $this->reader->isAvailable();
-        $this->assertIsBool($result);
+        $this->assertSame(Platform::findExecutable('pdfdetach') !== null, $this->reader->isAvailable());
     }
 
     public function test_list_attachments_returns_array(): void {
@@ -37,12 +37,11 @@ class ZugferdReaderTest extends BaseTestCase {
             $this->markTestSkipped('pdfdetach or pdftk not available');
         }
 
-        // Ohne echte ZUGFeRD-PDF können wir nur das Interface testen
         $tempPdf = $this->createTempPdf();
 
         try {
             $attachments = $this->reader->listAttachments($tempPdf);
-            $this->assertIsArray($attachments);
+            $this->assertSame([], $attachments, 'PDF ohne Anhang');
         } finally {
             unlink($tempPdf);
         }

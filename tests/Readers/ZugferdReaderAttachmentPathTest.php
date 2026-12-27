@@ -70,7 +70,7 @@ final class ZugferdReaderAttachmentPathTest extends BaseTestCase {
 
         $this->assertTrue($result['zugferd']);
         $this->assertSame('x.xml', $result['invoice']['filename'] ?? null);
-        $this->assertSame(self::INVOICE, trim((string) ($result['invoice']['xml'] ?? '')));
+        $this->assertSame(self::INVOICE, trim($result['invoice']['xml']));
         $this->assertSame(['../probe.txt', 'x.xml'], $result['names']);
         $this->assertSame(['attachment-001.bin', 'attachment-002.bin'], array_map(basename(...), $result['files']));
     }
@@ -141,7 +141,7 @@ final class ZugferdReaderAttachmentPathTest extends BaseTestCase {
         $this->assertNull(Config::getInstance()->buildCommand('pdfdetach-saveall', ['[OUTPUT-DIR]' => '/tmp', '[PDF-FILE]' => '/tmp/x.pdf']));
     }
 
-    /** @return array{zugferd: bool, invoice: array{filename: string, xml: string}|null, names: list<string>, files: list<string>} */
+    /** @return array{zugferd: bool, invoice: array{filename: string, xml: string}|null, failure: ?string, names: list<string>, files: list<string>} */
     private function probe(string $pdf): array {
         $this->writeStandIn();
         $process = new Process(
@@ -154,6 +154,7 @@ final class ZugferdReaderAttachmentPathTest extends BaseTestCase {
         $process->run();
 
         $lines = preg_split('/\R/', trim($process->getOutput())) ?: [];
+        /** @var array{zugferd: bool, invoice: array{filename: string, xml: string}|null, failure: ?string, names: list<string>, files: list<string>}|null $decoded */
         $decoded = json_decode((string) end($lines), true);
         $this->assertIsArray($decoded, "Probe ohne JSON-Ergebnis (Exit {$process->getExitCode()}): " . $process->getOutput() . $process->getErrorOutput());
 

@@ -142,7 +142,6 @@ final class PDFHelperTest extends BaseTestCase {
         }
 
         $metadata = PDFHelper::getMetadata(self::SAMPLE_PDF);
-        $this->assertIsArray($metadata);
         $this->assertArrayHasKey('Pages', $metadata);
     }
 
@@ -187,9 +186,9 @@ final class PDFHelperTest extends BaseTestCase {
             $this->markTestSkipped('Sample PDF nicht vorhanden');
         }
 
-        // Prüfen ob die Methode funktioniert (Ergebnis hängt vom konkreten PDF ab)
-        $result = PDFHelper::isFormat(self::SAMPLE_PDF, PaperFormat::A4);
-        $this->assertIsBool($result);
+        // Die Beispieldatei hat 612 x 792 pt
+        $this->assertTrue(PDFHelper::isFormat(self::SAMPLE_PDF, PaperFormat::LETTER));
+        $this->assertFalse(PDFHelper::isFormat(self::SAMPLE_PDF, PaperFormat::A4));
     }
 
     public function test_is_format_with_string(): void {
@@ -197,8 +196,8 @@ final class PDFHelperTest extends BaseTestCase {
             $this->markTestSkipped('Sample PDF nicht vorhanden');
         }
 
-        $result = PDFHelper::isFormat(self::SAMPLE_PDF, 'A4');
-        $this->assertIsBool($result);
+        $this->assertTrue(PDFHelper::isFormat(self::SAMPLE_PDF, 'letter'));
+        $this->assertFalse(PDFHelper::isFormat(self::SAMPLE_PDF, 'A4'));
     }
 
     public function test_is_format_returns_false_for_invalid_file(): void {
@@ -211,9 +210,7 @@ final class PDFHelperTest extends BaseTestCase {
             $this->markTestSkipped('Sample PDF nicht vorhanden');
         }
 
-        $format = PDFHelper::detectFormat(self::SAMPLE_PDF);
-        // Kann PaperFormat oder null sein (je nach PDF)
-        $this->assertTrue($format === null || $format instanceof PaperFormat);
+        $this->assertSame(PaperFormat::LETTER, PDFHelper::detectFormat(self::SAMPLE_PDF));
     }
 
     public function test_detect_format_returns_null_for_invalid_file(): void {
@@ -226,8 +223,7 @@ final class PDFHelperTest extends BaseTestCase {
             $this->markTestSkipped('Sample PDF nicht vorhanden');
         }
 
-        $result = PDFHelper::isLandscape(self::SAMPLE_PDF);
-        $this->assertIsBool($result);
+        $this->assertFalse(PDFHelper::isLandscape(self::SAMPLE_PDF));
     }
 
     public function test_is_portrait_returns_bool(): void {
@@ -235,8 +231,7 @@ final class PDFHelperTest extends BaseTestCase {
             $this->markTestSkipped('Sample PDF nicht vorhanden');
         }
 
-        $result = PDFHelper::isPortrait(self::SAMPLE_PDF);
-        $this->assertIsBool($result);
+        $this->assertTrue(PDFHelper::isPortrait(self::SAMPLE_PDF));
     }
 
     public function test_is_landscape_and_is_portrait_are_mutually_exclusive(): void {
@@ -260,7 +255,6 @@ final class PDFHelperTest extends BaseTestCase {
         }
 
         $sizes = PDFHelper::getAllPageSizes(self::SAMPLE_PDF);
-        $this->assertIsArray($sizes);
         $this->assertNotEmpty($sizes);
 
         $pageCount = PDFHelper::getPageCount(self::SAMPLE_PDF);
@@ -272,8 +266,14 @@ final class PDFHelperTest extends BaseTestCase {
             $this->markTestSkipped('Sample PDF nicht vorhanden');
         }
 
-        $result = PDFHelper::hasUniformPageSize(self::SAMPLE_PDF);
-        $this->assertIsBool($result);
+        $this->assertTrue(PDFHelper::hasUniformPageSize(self::SAMPLE_PDF));
+
+        $mixed = PdfProbe::boxed(sys_get_temp_dir() . '/pdfhelper-gemischt-' . bin2hex(random_bytes(6)) . '.pdf', [['media' => '0 0 595 842'], ['media' => '0 0 1191 842']]);
+        try {
+            $this->assertFalse(PDFHelper::hasUniformPageSize($mixed));
+        } finally {
+            unlink($mixed);
+        }
     }
 
     public function test_get_format_description_returns_string(): void {
@@ -281,9 +281,7 @@ final class PDFHelperTest extends BaseTestCase {
             $this->markTestSkipped('Sample PDF nicht vorhanden');
         }
 
-        $desc = PDFHelper::getFormatDescription(self::SAMPLE_PDF);
-        $this->assertIsString($desc);
-        $this->assertNotEmpty($desc);
+        $this->assertSame('Letter Portrait (215.9 x 279.4 mm)', PDFHelper::getFormatDescription(self::SAMPLE_PDF));
     }
 
     public function test_seitenmasse_gelten_fuer_die_genannte_seite(): void {
