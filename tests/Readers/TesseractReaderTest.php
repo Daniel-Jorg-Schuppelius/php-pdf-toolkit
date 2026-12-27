@@ -67,14 +67,14 @@ class TesseractReaderTest extends BaseTestCase {
             $this->markTestSkipped('GD not available');
         }
 
-        $imagePath = $this->createTextImage('RECHNUNG 2026');
+        $imagePath = $this->createTextImage('RECHNUNG BETRAG');
         try {
             $text = $this->reader->extractTextFromImage($imagePath, ['qualityCheck' => false]);
             if ($text === null) {
                 $this->markTestSkipped('tesseract not available');
             }
 
-            $this->assertStringContainsString('RECHNUNG 2026', $text);
+            $this->assertStringContainsString('RECHNUNG BETRAG', $text);
         } finally {
             @unlink($imagePath);
         }
@@ -136,8 +136,8 @@ class TesseractReaderTest extends BaseTestCase {
         imagefilledrectangle($image, 0, 0, 899, 219, $white);
 
         if ($text !== '') {
-            // Built-in-Font 5 ist klein: gleichmaessig und geglaettet vergroessern. Mit
-            // harten, verzerrten Kanten liest Tesseract 5.5 aus "2026" eine "70276".
+            // Built-in-Font 5 ist klein: gleichmaessig und geglaettet vergroessern. Nur
+            // Buchstaben: Aus "2026" liest Tesseract 5.5 je nach Rechner "7076" oder "70276".
             $small = imagecreatetruecolor(225, 55);
             imagefilledrectangle($small, 0, 0, 224, 54, $white);
             imagestring($small, 5, 10, 20, $text, $black);
