@@ -14,6 +14,7 @@ namespace Tests\Helper;
 
 use CommonToolkit\Helper\FileSystem\Folder;
 use PDFToolkit\Helper\{ConfinedTool, PDFCropHelper};
+use Symfony\Component\Process\Process;
 use Tests\Contracts\BaseTestCase;
 
 /**
@@ -125,6 +126,30 @@ final class ConfinedToolTest extends BaseTestCase {
         $this->assertFalse(ConfinedTool::isConfined('/usr/bin/mutool'));
         $this->assertFalse(ConfinedTool::isConfined('/usr/bin/gsettings'));
         $this->assertFalse(ConfinedTool::isConfined(null));
+    }
+
+    /** OCRmyPDF startet sonst je Kern einen Prozess; Ghostscript kennt den Schalter nicht */
+    public function test_grenze_der_anwendung_geht_als_jobs_an_ocrmypdf(): void {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Die Programme sind sh-Skripte.');
+        }
+        $executables = [];
+        foreach (['ocrmypdf', 'gs'] as $program) {
+            file_put_contents($this->tempDir . '/' . $program, "#!/bin/sh\necho \"$@\"\n");
+            chmod($this->tempDir . '/' . $program, 0700);
+            $executables['probe-' . $program] = ['path' => $this->tempDir . '/' . $program, 'required' => false, 'arguments' => ['-q', '[LANG]']];
+        }
+        file_put_contents($this->tempDir . '/executables.json', json_encode(['shellExecutables' => $executables]));
+
+        $process = new Process([PHP_BINARY, dirname(__DIR__) . '/scripts/ocrmypdf_jobs_probe.php', $this->tempDir], timeout: 60.0);
+        $process->run();
+
+        $lines = preg_split('/\R/', trim($process->getOutput())) ?: [];
+        $this->assertSame(
+            ['without' => '-q deu', 'ocrmypdf' => '-q deu --jobs 3', 'gs' => '-q deu'],
+            json_decode((string) end($lines), true),
+            $process->getOutput() . $process->getErrorOutput(),
+        );
     }
 
     public function test_wurzel_ausserhalb_von_tmp_weicht_auf_tmp_aus(): void {
