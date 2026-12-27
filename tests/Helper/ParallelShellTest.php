@@ -18,6 +18,44 @@ use Symfony\Component\Process\Process;
 use Tests\Contracts\BaseTestCase;
 
 class ParallelShellTest extends BaseTestCase {
+    protected function tearDown(): void {
+        ParallelShell::configure(null);
+        parent::tearDown();
+    }
+
+    public function test_grenze_der_anwendung_gilt_auch_gegen_den_aufrufer(): void {
+        $this->requireUnix();
+        $dir = sys_get_temp_dir() . '/parallel-shell-test-' . bin2hex(random_bytes(6));
+        mkdir($dir, 0700);
+        // Jeder Befehl zählt, wie viele gerade laufen, er selbst eingeschlossen
+        $command = static fn (int $n): string => sprintf('touch %1$s/an-%2$d; sleep 0.15; ls %1$s | grep -c "^an-" > %1$s/zahl-%2$d; rm %1$s/an-%2$d', escapeshellarg($dir), $n);
+        $peak = static function (?int $max) use ($dir, $command): int {
+            ParallelShell::run(array_map($command, range(1, 4)), $max);
+
+            return max(array_map(static fn (string $file): int => (int) file_get_contents($file), glob($dir . '/zahl-*') ?: ['']));
+        };
+
+        try {
+            ParallelShell::configure(1);
+            $this->assertSame(1, $peak(null));
+            $this->assertSame(1, $peak(4));
+
+            ParallelShell::configure(null);
+            $this->assertGreaterThan(1, $peak(4));
+        } finally {
+            array_map(unlink(...), glob($dir . '/*') ?: []);
+            rmdir($dir);
+        }
+    }
+
+    public function test_grenze_unter_eins_zaehlt_als_eins(): void {
+        $this->assertNull(ParallelShell::configuredLimit());
+        ParallelShell::configure(0);
+        $this->assertSame(1, ParallelShell::configuredLimit());
+        ParallelShell::configure(6);
+        $this->assertSame(6, ParallelShell::configuredLimit());
+    }
+
     public function test_liefert_exit_codes_je_schluessel(): void {
         $this->requireUnix();
 

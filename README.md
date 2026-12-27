@@ -248,6 +248,19 @@ Every external tool runs through `CommonToolkit\Helper\Shell` with a time limit 
 
 Scaled limits are capped at 4 h (`ToolTimeout::MAX`) and never drop below `Shell::getDefaultTimeout()`, so `Shell::setDefaultTimeout(…)` in a worker raises them for long OCR runs. When a limit is hit, the whole process tree is killed and the call reports a failure — an OCR reader never returns the text of the remaining pages as a result, and neither does it when a page fails for any other reason (non-zero exit code, missing output, fewer rendered pages than the PDF has) - nothing is cached then; an empty page is not a failure. What happens to the output file is described under [Output Files](#output-files-since-0450). `PDFOptimizeHelper::compress()` tells a failure (including a time-out) apart from "nothing saved" through its optional by-reference parameter `$failed`.
 
+### Parallel OCR (limit since 0.46.0)
+
+OCR works on several pages at once: `ParallelShell` starts one Tesseract process per page, at most one per CPU core and never more than 16, and OCRmyPDF starts one per core. That is right for a program that has the machine to itself. A worker that shares it with others sets a limit for its own PHP process:
+
+```php
+use PDFToolkit\Helper\ParallelShell;
+
+ParallelShell::configure(4);    // at most 4 pages at once, also in OCRmyPDF (--jobs 4)
+ParallelShell::configure(null); // back to the default
+```
+
+The limit applies to every OCR path of the package (`TesseractReader`, `TesseractPageOcr`, `PDFOcrHelper`, `OcrMyPDFReader`) and to the OCRmyPDF runs of `PDFOptimizeHelper`. The result is the same, only slower. The time limits above stay as they are: they already allow for one page after the other.
+
 `phpstan.neon.dist` includes the common-toolkit rule that reports direct process calls (`exec`, `proc_open`, backticks, Symfony Process …) outside `Shell`.
 
 ### Attachment limits (since 0.44.0)

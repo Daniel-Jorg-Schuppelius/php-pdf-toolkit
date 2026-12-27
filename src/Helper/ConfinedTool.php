@@ -88,7 +88,7 @@ final class ConfinedTool {
             : new self(null, $replacements, []);
 
         try {
-            $command = $config->buildCommand($executable, $run->replacements());
+            $command = $config->buildCommand($executable, $run->replacements(), self::limitArguments($config->getExecutablePath($executable)));
             if ($command === null) {
                 return null;
             }
@@ -105,6 +105,17 @@ final class ConfinedTool {
         } finally {
             $run->close();
         }
+    }
+
+    /**
+     * OCRmyPDF verteilt die Seiten selbst und nimmt ohne `--jobs` alle Kerne.
+     *
+     * @return list<string>
+     */
+    private static function limitArguments(?string $program): array {
+        $limit = ParallelShell::configuredLimit();
+
+        return $limit !== null && $program !== null && basename($program) === 'ocrmypdf' ? ['--jobs', (string) $limit] : [];
     }
 
     /**

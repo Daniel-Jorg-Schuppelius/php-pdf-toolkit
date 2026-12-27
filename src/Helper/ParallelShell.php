@@ -32,6 +32,26 @@ final class ParallelShell {
     /** Obergrenze gleichzeitiger Prozesse, unabhängig von der Kernzahl. */
     private const MAX_PROCESSES = 16;
 
+    /** Grenze der Anwendung für diesen PHP-Prozess; null = keine */
+    private static ?int $configuredLimit = null;
+
+    /**
+     * Begrenzt die gleichzeitigen Werkzeugprozesse der Texterkennung für diesen
+     * PHP-Prozess, etwa in einem Worker, der sich den Rechner mit anderen teilt.
+     * Gilt für {@see run()} und als `--jobs` für OCRmyPDF, das sonst je Kern
+     * einen Prozess startet ({@see ConfinedTool}).
+     *
+     * @param int|null $maxProcesses null = ohne Grenze der Anwendung; kleiner als 1 zählt als 1
+     */
+    public static function configure(?int $maxProcesses): void {
+        self::$configuredLimit = $maxProcesses === null ? null : max(1, $maxProcesses);
+    }
+
+    /** Die mit {@see configure()} gesetzte Grenze, null = keine. */
+    public static function configuredLimit(): ?int {
+        return self::$configuredLimit;
+    }
+
     /**
      * Führt die Kommandos aus und liefert die Exit-Codes unter denselben Schlüsseln.
      *
@@ -40,7 +60,7 @@ final class ParallelShell {
      * meldet {@see Shell::EXIT_TIMEOUT}; eines, das nicht startet, -1.
      *
      * @param array<string|int, string> $commands
-     * @param int|null $maxParallel null = Kernzahl (auf MAX_PROCESSES begrenzt)
+     * @param int|null $maxParallel null = Kernzahl (auf MAX_PROCESSES begrenzt); nie mehr als {@see configuredLimit()}
      * @param float|null $timeout Zeitgrenze je Kommando in Sekunden; null = {@see ToolTimeout::PAGE}
      * @return array<string|int, int> Exit-Code je Schlüssel
      */
@@ -49,7 +69,7 @@ final class ParallelShell {
             return [];
         }
 
-        $limit = max(1, min($maxParallel ?? self::cpuCount(), self::MAX_PROCESSES));
+        $limit = max(1, min($maxParallel ?? self::cpuCount(), self::$configuredLimit ?? self::MAX_PROCESSES, self::MAX_PROCESSES));
 
         return Shell::executeParallel($commands, $limit, $timeout ?? ToolTimeout::PAGE);
     }
