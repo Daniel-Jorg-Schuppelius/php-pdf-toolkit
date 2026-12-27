@@ -131,7 +131,7 @@ final class BarcodeHelperTest extends BaseTestCase {
         $this->requireZbar();
         $image = $this->workDir . '/leer.png';
         $gd = imagecreatetruecolor(300, 200);
-        imagefilledrectangle($gd, 0, 0, 300, 200, imagecolorallocate($gd, 255, 255, 255));
+        imagefilledrectangle($gd, 0, 0, 300, 200, (int) imagecolorallocate($gd, 255, 255, 255));
         imagepng($gd, $image);
 
         $this->assertSame([], BarcodeHelper::scanImage($image, $failed));
@@ -147,7 +147,7 @@ final class BarcodeHelperTest extends BaseTestCase {
         }
         $blank = $this->workDir . '/leer.png';
         $gd = imagecreatetruecolor(600, 800);
-        imagefilledrectangle($gd, 0, 0, 600, 800, imagecolorallocate($gd, 255, 255, 255));
+        imagefilledrectangle($gd, 0, 0, 600, 800, (int) imagecolorallocate($gd, 255, 255, 255));
         imagepng($gd, $blank);
         $code = $this->workDir . '/code.png';
         BarcodeProbe::code39('BELEG 12', $code, narrow: 4);

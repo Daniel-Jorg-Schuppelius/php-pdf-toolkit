@@ -61,7 +61,7 @@ final class PDFRedactDocumentTest extends BaseTestCase {
         $report = null;
         $count = PDFRedactHelper::redact($source, $output, $rects, [ScrubProbe::TERM], $pages, $report);
 
-        return [$source, $output, $count, $report ?? []];
+        return [$source, $output, $count, $report];
     }
 
     /** @return array<string, array{0: string, 1: string}> Fundort -> [Merkmal, Zähler im Bericht] */
@@ -265,7 +265,7 @@ final class PDFRedactDocumentTest extends BaseTestCase {
 
         $count = PDFRedactHelper::redact($source, $output, [], [ScrubProbe::TERM], null, $report);
 
-        $this->assertSame(0, $count, 'Schwärzen scheitert: ' . ($report['rejected'] ?? ''));
+        $this->assertSame(0, $count, 'Schwärzen scheitert: ' . $report['rejected']);
         $this->assertFalse(ScrubProbe::carries($output));
         $this->assertSame([], PDFRedactHelper::findRemnants($output, [ScrubProbe::TERM]));
         $this->assertSame(0, $report['rects']);
@@ -374,7 +374,7 @@ final class PDFRedactDocumentTest extends BaseTestCase {
         $this->assertSame([], PDFRedactHelper::findRemnants($output, [ScrubProbe::TERM]));
 
         $raw = (string) file_get_contents($output);
-        $this->assertSame(1, preg_match('/startxref\s+(\d+)\s+%%EOF\s*$/', $raw, $m));
+        $this->assertTrue(preg_match('/startxref\s+(\d+)\s+%%EOF\s*$/', $raw, $m) === 1);
         file_put_contents($output, $raw . "% alte Fassung\nstartxref\n" . $m[1] . "\n%%EOF\n");
 
         $this->assertContains('revisions', (array) PDFRedactHelper::findRemnants($output, [ScrubProbe::TERM]));

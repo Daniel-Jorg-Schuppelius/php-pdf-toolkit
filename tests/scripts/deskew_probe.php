@@ -16,6 +16,6 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use PDFToolkit\Config\Config;
 use PDFToolkit\Readers\TesseractReader;
 
-$usable = TesseractReader::deskewPageImages(Config::getInstance(), array_slice($argv, 1));
+$usable = TesseractReader::deskewPageImages(Config::getInstance(), array_slice($_SERVER['argv'], 1));
 
 echo json_encode(['usable' => $usable], JSON_THROW_ON_ERROR), "\n";

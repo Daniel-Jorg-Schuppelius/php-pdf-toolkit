@@ -19,6 +19,7 @@ use PDFToolkit\Readers\ZugferdReader;
 use PDFToolkit\Writers\{DompdfWriter, ZugferdWriter};
 use PHPUnit\Framework\Attributes\{DataProvider, Group};
 use RuntimeException;
+use TCPDF;
 use Tests\Contracts\BaseTestCase;
 use Tests\Helper\PdfProbe;
 
@@ -37,7 +38,7 @@ final class ZugferdWriterTest extends BaseTestCase {
     }
 
     public function test_is_available_returns_bool(): void {
-        $this->assertIsBool($this->writer->isAvailable());
+        $this->assertSame(class_exists(TCPDF::class), $this->writer->isAvailable());
     }
 
     public function test_can_handle_requires_invoice_xml(): void {
@@ -406,7 +407,7 @@ final class ZugferdWriterTest extends BaseTestCase {
             $this->assertNotNull($pdf);
             file_put_contents($dir . '/out.pdf', $pdf);
             $bbox = (string) shell_exec('pdftotext -bbox ' . escapeshellarg($dir . '/out.pdf') . ' -');
-            $this->assertSame(1, preg_match('/yMin="([\d.]+)"[^>]*>Fusszeile</', $bbox, $m), $bbox);
+            $this->assertTrue(preg_match('/yMin="([\d.]+)"[^>]*>Fusszeile</', $bbox, $m) === 1, $bbox);
             $this->assertEqualsWithDelta(200 / 25.4 * 72, (float) $m[1], 15.0);
             $this->assertStringContainsString('Rechnung RE-2026-0001', $pdf);
             $this->assertSame(['filename' => 'factur-x.xml', 'xml' => $this->sampleInvoiceXml()], (new ZugferdReader)->extractInvoice($dir . '/out.pdf'));

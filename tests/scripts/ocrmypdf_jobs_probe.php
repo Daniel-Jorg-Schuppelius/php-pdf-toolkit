@@ -25,7 +25,7 @@ $arguments = static function (string $executable): string {
     return implode("\n", $output);
 };
 
-Config::getInstance()->reload($argv[1]);
+Config::getInstance()->reload($_SERVER['argv'][1]);
 $without = $arguments('probe-ocrmypdf');
 ParallelShell::configure(3);
 

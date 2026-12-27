@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace Tests\Readers;
 
+use CommonToolkit\Helper\Platform;
 use InvalidArgumentException;
 use PDFToolkit\Readers\TesseractReader;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -59,7 +60,7 @@ class TesseractReaderTest extends BaseTestCase {
     }
 
     public function test_is_available_returns_bool(): void {
-        $this->assertIsBool($this->reader->isAvailable());
+        $this->assertSame(Platform::findExecutable('tesseract') !== null && Platform::findExecutable('pdftoppm') !== null, $this->reader->isAvailable());
     }
 
     public function test_extract_text_from_image_reads_rendered_text(): void {

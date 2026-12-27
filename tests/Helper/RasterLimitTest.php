@@ -269,8 +269,7 @@ final class RasterLimitTest extends BaseTestCase {
         // TSV-Ebene 1 nennt die Bildgröße, die Tesseract bekam: pdftoppm lieferte
         // höchstens 1000 x 1000 (ohne Grenze 37500 x 37500), das Geraderichten
         // (mogrify -deskew) legt danach einen schmalen Rand an
-        $this->assertMatchesRegularExpression('/^1\t1\t0\t0\t0\t0\t0\t0\t\d+\t\d+\t/m', $ocr['pages'][1]);
-        preg_match('/^1\t1\t0\t0\t0\t0\t0\t0\t(\d+)\t(\d+)\t/m', $ocr['pages'][1], $matches);
+        $this->assertTrue(preg_match('/^1\t1\t0\t0\t0\t0\t0\t0\t(\d+)\t(\d+)\t/m', $ocr['pages'][1], $matches) === 1, $ocr['pages'][1]);
         $this->assertLessThanOrEqual(1010, (int) $matches[1]);
         $this->assertLessThanOrEqual(1010, (int) $matches[2]);
     }

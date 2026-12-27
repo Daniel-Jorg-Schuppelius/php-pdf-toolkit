@@ -33,6 +33,10 @@ final class BarcodeProbe {
 
     /**
      * PNG mit dem Code; Text aus Ziffern, Großbuchstaben, "-", ".", Leerzeichen.
+     *
+     * @param positive-int $narrow
+     * @param positive-int $height
+     * @param positive-int $quiet
      */
     public static function code39(string $text, string $path, int $narrow = 3, int $height = 90, int $quiet = 40): void {
         $text = strtoupper($text);
@@ -43,8 +47,8 @@ final class BarcodeProbe {
             $width += (substr_count($pattern, 'n') * $narrow) + (substr_count($pattern, 'w') * $narrow * 3) + $narrow;
         }
         $image = imagecreatetruecolor($width, $height + $quiet * 2);
-        $white = imagecolorallocate($image, 255, 255, 255);
-        $black = imagecolorallocate($image, 0, 0, 0);
+        $white = (int) imagecolorallocate($image, 255, 255, 255);
+        $black = (int) imagecolorallocate($image, 0, 0, 0);
         imagefilledrectangle($image, 0, 0, $width, $height + $quiet * 2, $white);
         $x = $quiet;
         foreach (str_split($sequence) as $char) {

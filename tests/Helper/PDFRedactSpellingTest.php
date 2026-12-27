@@ -95,12 +95,12 @@ final class PDFRedactSpellingTest extends BaseTestCase {
      * Reihenfolge, die Lücke liest pdftotext als Spaltengrenze.
      *
      * @param array<string, mixed>|null $report
+     * @param-out array<string, mixed> $report
      */
     private function assertRedacted(string $rest, string $source, string $term, int $rects, ?array &$report = null, bool $wholeLine = false): void {
         $output = $source . '.geschwaerzt.pdf';
         $found = PDFRedactHelper::findText($source, [$term], $wholeLine);
         $this->assertCount($rects, $found[1] ?? [], 'Fundstellen im Seitentext');
-        $report = null;
         $count = PDFRedactHelper::redact($source, $output, $found, [$term], null, $report);
         $this->assertSame($rects, $count, 'Abgelehnt: ' . $report['rejected']);
         $this->assertSame([], PDFRedactHelper::findRemnants($output, [$term]));

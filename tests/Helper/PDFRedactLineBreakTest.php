@@ -284,6 +284,8 @@ final class PDFRedactLineBreakTest extends BaseTestCase {
         $terms = array_merge(array_map(static fn (int $n): string => 'Max ' . implode(' Max ', range(1, $n)), range(1, 15)), [str_repeat('Max 12- ', 40)]);
         $hits = (new PDFTermSearch($terms))->hits($page['lines'], $page['flows']);
         $after = getrusage();
+        $this->assertNotFalse($before);
+        $this->assertNotFalse($after);
 
         $this->assertNotSame([], $hits);
         $seconds = ($after['ru_utime.tv_sec'] - $before['ru_utime.tv_sec']) + ($after['ru_utime.tv_usec'] - $before['ru_utime.tv_usec']) / 1e6;

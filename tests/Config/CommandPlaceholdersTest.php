@@ -74,7 +74,7 @@ final class CommandPlaceholdersTest extends BaseTestCase {
      * @return list<array{string, string}> Aufruf und Vorlage, soweit der Name fest im Quelltext steht
      */
     private function builtTemplates(string $body, ReflectionClass $class): array {
-        preg_match_all('/\b(' . implode('|', array_keys(self::BUILDERS)) . ")\(\s*(?:'([a-z0-9-]+)'|self::([A-Z_]+))/", $body, $calls, PREG_SET_ORDER);
+        preg_match_all('/\b(' . implode('|', array_keys(self::BUILDERS)) . ")\(\s*(?:'([a-z0-9-]+)'|self::([A-Z_]+))/", $body, $calls, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL);
         $found = [];
         foreach ($calls as $call) {
             $template = isset($call[3]) ? $class->getConstant($call[3]) : $call[2];

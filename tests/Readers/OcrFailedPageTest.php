@@ -152,6 +152,7 @@ final class OcrFailedPageTest extends BaseTestCase {
         $process->run();
 
         $lines = preg_split('/\R/', trim($process->getOutput())) ?: [];
+        /** @var array{text: ?string, rows: ?string, boxPages: list<int>, cacheFiles: int}|null $decoded */
         $decoded = json_decode((string) end($lines), true);
         $this->assertIsArray($decoded, "Probe ohne JSON-Ergebnis (Exit {$process->getExitCode()}): " . $process->getOutput() . $process->getErrorOutput());
 

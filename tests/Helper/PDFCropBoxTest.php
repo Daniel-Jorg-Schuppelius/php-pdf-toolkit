@@ -106,7 +106,7 @@ final class PDFCropBoxTest extends BaseTestCase {
     /**
      * Schwärzung (0-255) je Feld eines groben Rasters
      *
-     * @return list<float>
+     * @return non-empty-list<float>
      */
     private function marks(string $pdf): array {
         $image = $this->render($pdf);

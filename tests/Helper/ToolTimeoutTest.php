@@ -83,6 +83,8 @@ class ToolTimeoutTest extends BaseTestCase {
 
     /**
      * Legt eine (duenn belegte) Datei mit $megabytes MB an.
+     *
+     * @param int<0, max> $megabytes
      */
     private function file(string $name, int $megabytes): string {
         $path = $this->dir . '/' . $name;

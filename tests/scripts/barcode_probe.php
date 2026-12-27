@@ -15,7 +15,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use PDFToolkit\Helper\BarcodeHelper;
 
 // Aufruf: barcode_probe.php <pdf> [seiten]
-$pages = isset($argv[2]) ? array_map('intval', explode(',', $argv[2])) : null;
-$codes = BarcodeHelper::scanPages($argv[1], $pages, failedPages: $failed);
+$pages = isset($_SERVER['argv'][2]) ? array_map('intval', explode(',', $_SERVER['argv'][2])) : null;
+$codes = BarcodeHelper::scanPages($_SERVER['argv'][1], $pages, failedPages: $failed);
 
 echo json_encode(['pages' => array_keys($codes), 'failed' => $failed], JSON_THROW_ON_ERROR), "\n";

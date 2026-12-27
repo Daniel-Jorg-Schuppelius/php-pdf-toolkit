@@ -231,8 +231,7 @@ final class PDFCropHelperGridTest extends BaseTestCase {
     /** @return array{0: float, 1: float} Breite und Höhe in Punkten */
     private function pageSize(string $pdf, int $page): array {
         $info = (string) shell_exec(sprintf('pdfinfo -f %d -l %d %s 2>/dev/null', $page, $page, escapeshellarg($pdf)));
-        $this->assertMatchesRegularExpression('/Page\s+\d+\s+size:\s+([\d.]+) x ([\d.]+)/', $info);
-        preg_match('/Page\s+\d+\s+size:\s+([\d.]+) x ([\d.]+)/', $info, $m);
+        $this->assertTrue(preg_match('/Page\s+\d+\s+size:\s+([\d.]+) x ([\d.]+)/', $info, $m) === 1, $info);
 
         return [(float) $m[1], (float) $m[2]];
     }

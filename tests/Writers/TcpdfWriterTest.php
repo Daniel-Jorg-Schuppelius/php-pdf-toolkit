@@ -16,6 +16,7 @@ use PDFToolkit\Entities\PDFContent;
 use PDFToolkit\Enums\PDFWriterType;
 use PDFToolkit\Writers\TcpdfWriter;
 use PHPUnit\Framework\Attributes\Group;
+use TCPDF;
 use Tests\Contracts\BaseTestCase;
 use Tests\Helper\PdfProbe;
 
@@ -45,8 +46,7 @@ final class TcpdfWriterTest extends BaseTestCase {
     }
 
     public function test_is_available_returns_bool(): void {
-        // TCPDF ist optional, also prüfen wir nur den Rückgabetyp
-        $this->assertIsBool($this->writer->isAvailable());
+        $this->assertSame(class_exists(TCPDF::class), $this->writer->isAvailable());
     }
 
     public function test_can_handle_returns_correct_value(): void {
@@ -78,7 +78,7 @@ final class TcpdfWriterTest extends BaseTestCase {
             $this->assertGreaterThan(0, filesize($outputPath));
 
             // Prüfe PDF-Header
-            $pdfContent = file_get_contents($outputPath);
+            $pdfContent = (string) file_get_contents($outputPath);
             $this->assertStringStartsWith('%PDF-', $pdfContent);
         } finally {
             @unlink($outputPath);

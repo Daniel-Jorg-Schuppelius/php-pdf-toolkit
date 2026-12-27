@@ -11,6 +11,16 @@ parameters:
         max: 80699
     paths:
         - src
+        - tests
     tmpDir: var/phpstan
     # Veraltete Ausnahmen (ignoreErrors, @phpstan-ignore) fallen auf, statt still liegen zu bleiben
     reportUnmatchedIgnoredErrors: true
+    ignoreErrors:
+        # Tests und Probe-Skripte starten Hilfsprozesse bewusst direkt: Sie prüfen das Paket von außen.
+        -
+            identifier: commonToolkit.processCall
+            path: tests/*
+        # Die Regel gilt dem Paketcode; Tests legen Dateien und Erwartungen bewusst mit PHP selbst an.
+        -
+            identifier: commonToolkit.preferHelper
+            path: tests/*
