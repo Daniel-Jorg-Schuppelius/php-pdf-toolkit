@@ -196,7 +196,10 @@ final class BarcodeHelperTest extends BaseTestCase {
         $this->assertSame(['pages' => [1, 4, 5], 'failed' => []], $this->probe($pdf, '5,1,4,9'));
 
         preg_match_all('/ -f (\d+) -l (\d+) /', (string) file_get_contents($log), $calls, PREG_SET_ORDER);
-        $this->assertSame([['1', '1'], ['4', '5']], array_map(static fn (array $call): array => [$call[1], $call[2]], $calls));
+        // Ein Bereich geht in mehreren Abschnitten an pdftoppm: jede Seite genau einmal, keine andere
+        $rendered = array_merge(...array_map(static fn (array $call): array => range((int) $call[1], (int) $call[2]), $calls));
+        sort($rendered);
+        $this->assertSame([1, 4, 5], $rendered);
     }
 
     /** PDF, die auf jeder Seite einen Code trägt */

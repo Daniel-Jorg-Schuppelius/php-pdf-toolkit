@@ -227,6 +227,23 @@ final class RasterLimit {
     }
 
     /**
+     * So viele Seiten des Bereichs dürfen gleichzeitig gerastert werden (seit 0.47.0):
+     * Zusammen haben sie höchstens {@see maxPixels()} Pixel, der Speicherbedarf bleibt
+     * der einer einzelnen Seite an der Grenze (rund 0,6 GB). A4 mit 300 dpi: 17, A3: 8, A0: 1.
+     * Ohne lesbare Seitenmaße 1.
+     *
+     * @param int $lastPage Letzte Seite; 0 = bis zur letzten
+     */
+    public static function parallelPages(string $pdfPath, float $dpi, int $firstPage = 1, int $lastPage = 0): int {
+        $largest = 0.0;
+        foreach (PDFHelper::getAllPageBoxes($pdfPath, $firstPage, $lastPage) as $boxes) {
+            $largest = max($largest, $boxes->largest()->pixelsAt($dpi));
+        }
+
+        return $largest > 0.0 ? (int) max(1.0, floor(self::maxPixels() / $largest)) : 1;
+    }
+
+    /**
      * Bleibt jede Seite (bzw. jede aus $pages) mit $dpi unter der Grenze? Für
      * Werkzeuge, denen sich keine Auflösung vorgeben lässt (OCRmyPDF mit
      * {@see OCRMYPDF_DPI}). Nicht lesbare Seitenmaße zählen als zu groß.

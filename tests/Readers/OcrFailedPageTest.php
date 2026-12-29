@@ -91,7 +91,8 @@ final class OcrFailedPageTest extends BaseTestCase {
 
     public function test_weniger_gerasterte_seiten_als_die_pdf_hat(): void {
         $real = (string) Platform::findExecutable('pdftoppm');
-        $this->standIn('pdftoppm', "{$real} \"\$@\"\nfor last; do :; done\nrm -f \"\$last\"-2.png");
+        // Der Seitenbereich steht hinter dem Namensanfang der Bilder
+        $this->standIn('pdftoppm', "{$real} \"\$@\"\nfor arg; do case \"\$arg\" in */page) rm -f \"\$arg\"-2.png;; esac; done");
 
         $this->assertSame(['text' => null, 'rows' => null, 'boxPages' => [], 'cacheFiles' => 0], $this->probe());
     }
