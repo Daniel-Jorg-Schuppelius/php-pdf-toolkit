@@ -356,4 +356,23 @@ final class RasterLimitTest extends BaseTestCase {
             $this->assertSame([], $failed);
         }
     }
+
+    // ------------------------------------------------- gleichzeitig (0.47.0)
+
+    public function test_pages_rendered_at_once_share_the_pixel_limit(): void {
+        $this->requirePoppler();
+        $a4 = $this->pdf('a4.pdf', [self::A4, self::A4]);
+        $mixed = $this->pdf('mixed.pdf', [self::A4, ['media' => '0 0 842 1191'], ['media' => '0 0 2384 3370']]);
+
+        $this->assertSame(17, RasterLimit::parallelPages($a4, 300));
+        $this->assertSame(4, RasterLimit::parallelPages($a4, 600));
+        // Die größte Seite des Bereichs zählt: A4, A3, A0
+        $this->assertSame(17, RasterLimit::parallelPages($mixed, 300, 1, 1));
+        $this->assertSame(8, RasterLimit::parallelPages($mixed, 300, 1, 2));
+        $this->assertSame(1, RasterLimit::parallelPages($mixed, 300));
+
+        RasterLimit::configure(20_000_000);
+        $this->assertSame(2, RasterLimit::parallelPages($a4, 300));
+        $this->assertSame(1, RasterLimit::parallelPages($this->workDir . '/fehlt.pdf', 300));
+    }
 }

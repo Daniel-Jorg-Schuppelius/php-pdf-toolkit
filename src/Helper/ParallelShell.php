@@ -18,8 +18,8 @@ use CommonToolkit\Helper\Shell;
 /**
  * Führt mehrere Shell-Kommandos nebenläufig aus.
  *
- * Gedacht für die seitenweise OCR: ein Tesseract-Prozess je Seite, mehrere
- * gleichzeitig. Das lohnt erst, seit jeder Prozess auf einen Thread begrenzt
+ * Gedacht für die seitenweise OCR und das Rastern davor ({@see PageRasterizer}):
+ * ein Tesseract-Prozess je Seite, mehrere gleichzeitig. Das lohnt erst, seit jeder Prozess auf einen Thread begrenzt
  * ist ({@see \PDFToolkit\Readers\TesseractReader::OMP_SINGLE_THREAD}) — ohne
  * das Limit konkurrieren die Prozesse um dieselben Kerne und der parallele
  * Lauf ist langsamer als der sequentielle (gemessen 2026-07-30: 3:12 gegen
@@ -36,8 +36,8 @@ final class ParallelShell {
     private static ?int $configuredLimit = null;
 
     /**
-     * Begrenzt die gleichzeitigen Werkzeugprozesse der Texterkennung für diesen
-     * PHP-Prozess, etwa in einem Worker, der sich den Rechner mit anderen teilt.
+     * Begrenzt die gleichzeitigen Werkzeugprozesse der Texterkennung und des Rasterns
+     * für diesen PHP-Prozess, etwa in einem Worker, der sich den Rechner mit anderen teilt.
      * Gilt für {@see run()} und als `--jobs` für OCRmyPDF, das sonst je Kern
      * einen Prozess startet ({@see ConfinedTool}).
      *
@@ -69,9 +69,16 @@ final class ParallelShell {
             return [];
         }
 
-        $limit = max(1, min($maxParallel ?? self::cpuCount(), self::$configuredLimit ?? self::MAX_PROCESSES, self::MAX_PROCESSES));
+        return Shell::executeParallel($commands, self::limit($maxParallel), $timeout ?? ToolTimeout::PAGE);
+    }
 
-        return Shell::executeParallel($commands, $limit, $timeout ?? ToolTimeout::PAGE);
+    /**
+     * So viele Prozesse laufen in {@see run()} höchstens gleichzeitig (seit 0.47.0).
+     *
+     * @param int|null $maxParallel null = Kernzahl (auf MAX_PROCESSES begrenzt); nie mehr als {@see configuredLimit()}
+     */
+    public static function limit(?int $maxParallel = null): int {
+        return max(1, min($maxParallel ?? self::cpuCount(), self::$configuredLimit ?? self::MAX_PROCESSES, self::MAX_PROCESSES));
     }
 
     /**

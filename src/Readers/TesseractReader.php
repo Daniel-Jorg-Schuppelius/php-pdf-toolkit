@@ -19,7 +19,7 @@ use InvalidArgumentException;
 use PDFToolkit\Config\Config;
 use PDFToolkit\Contracts\PDFReaderInterface;
 use PDFToolkit\Enums\PDFReaderType;
-use PDFToolkit\Helper\{OcrCache, PDFHelper, ParallelShell, RasterLimit, TempPath, TesseractDataHelper, TesseractPageOcr, TextQualityAnalyzer, ToolTimeout};
+use PDFToolkit\Helper\{OcrCache, PDFHelper, ParallelShell, TempPath, TesseractDataHelper, TesseractPageOcr, TextQualityAnalyzer, ToolTimeout};
 use Throwable;
 
 /**
@@ -582,36 +582,9 @@ final class TesseractReader implements PDFReaderInterface {
         try {
             $deskew = $this->preprocessImages;
             if ($isPdf) {
-                // 1. PDF zu PNG konvertieren - unter der Pixelgrenze: eine übergroße
-                // MediaBox senkt die Auflösung, statt Gigabytes je Seite zu belegen
-                $rasterDpi = RasterLimit::dpiFor($pdfPath, $dpi, error: $reason);
-                if ($rasterDpi === null) {
-                    $this->logWarning("$reason, keine OCR: $pdfPath");
-                    return null;
-                }
-                $command = $this->config->buildCommand('pdftoppm', [
-                    '[DPI]' => RasterLimit::format($rasterDpi),
-                    '[PDF-FILE]' => $pdfPath,
-                    '[OUTPUT-PREFIX]' => $tempDir . '/page',
-                ]);
-                if ($command === null) {
-                    $this->logDebug("pdftoppm nicht verfügbar für: $pdfPath");
-                    return null;
-                }
-
-                $output = [];
-                $returnCode = 0;
-                Shell::executeShellCommand($command, $output, $returnCode, timeout: ToolTimeout::forRendering($pdfPath));
-
-                if ($returnCode !== 0) {
-                    $this->logDebug("pdftoppm failed with code $returnCode for: $pdfPath");
-                    return null;
-                }
-
-                // 2. Alle Seiten mit Tesseract verarbeiten
-                $pages = TesseractPageOcr::renderedPages($pdfPath, $tempDir);
+                $pages = TesseractPageOcr::rasterize($pdfPath, $tempDir, $dpi, $reason);
                 if ($pages === null) {
-                    $this->logWarning("Nicht alle Seiten gerendert, keine OCR: $pdfPath");
+                    $this->logWarning("$reason, keine OCR: $pdfPath");
                     return null;
                 }
             } else {

@@ -55,30 +55,9 @@ final class TesseractPageOcr {
             return ['pages' => [], 'error' => 'Temp-Verzeichnis nicht erstellbar für OCR: ' . $e->getMessage()];
         }
         try {
-            // Pixelgrenze: eine übergroße MediaBox senkt die Auflösung, statt Gigabytes je Seite zu belegen.
-            // Gerastert wird die MediaBox wie bisher - in ihren Koordinaten liegen auch die Wortboxen aus pdftotext.
-            $rasterDpi = RasterLimit::dpiFor($pdfPath, $dpi, error: $reason);
-            if ($rasterDpi === null) {
-                return ['pages' => [], 'error' => "{$reason}: {$pdfPath}"];
-            }
-            $renderCmd = $config->buildCommand('pdftoppm', [
-                '[DPI]' => RasterLimit::format($rasterDpi),
-                '[PDF-FILE]' => $pdfPath,
-                '[OUTPUT-PREFIX]' => $tempDir . '/page',
-            ]);
-            if ($renderCmd === null) {
-                return ['pages' => [], 'error' => "Kein pdftoppm-Kommando erzeugbar für: {$pdfPath}"];
-            }
-            $out = [];
-            $rc = 0;
-            Shell::executeShellCommand($renderCmd, $out, $rc, timeout: ToolTimeout::forRendering($pdfPath));
-            if ($rc !== 0) {
-                // Abgebrochen oder gescheitert: die gerenderten Seiten sind unvollständig - kein Teilergebnis
-                return ['pages' => [], 'error' => 'pdftoppm ' . self::exitReason($rc) . " für: {$pdfPath}"];
-            }
-            $pages = self::renderedPages($pdfPath, $tempDir);
+            $pages = self::rasterize($pdfPath, $tempDir, $dpi, $reason);
             if ($pages === null) {
-                return ['pages' => [], 'error' => "Nicht alle Seiten gerendert für: {$pdfPath}"];
+                return ['pages' => [], 'error' => "{$reason}: {$pdfPath}"];
             }
             // Gleiche Vorverarbeitung und Erkennungsparameter wie der Textpfad (TesseractReader).
             if ($settings['preprocess'] && !TesseractReader::deskewPageImages($config, $pages, $settings['denoise'])) {
@@ -126,13 +105,55 @@ final class TesseractPageOcr {
     }
 
     /**
+     * Rastert alle Seiten für die Texterkennung als PNG, mehrere gleichzeitig
+     * ({@see PageRasterizer}) und unter der Pixelgrenze: Eine übergroße MediaBox senkt
+     * die Auflösung, statt Gigabytes je Seite zu belegen. Gerastert wird die MediaBox -
+     * in ihren Koordinaten liegen auch die Wortboxen aus pdftotext.
+     *
+     * @internal
+     * @param string|null $error Referenz: Grund, wenn nicht alle Seiten entstanden, sonst null
+     * @param-out string|null $error
+     * @return non-empty-array<int, string>|null Bilder nach Seitennummer; kein Teilergebnis
+     */
+    public static function rasterize(string $pdfPath, string $directory, int $dpi, ?string &$error = null): ?array {
+        $rasterDpi = RasterLimit::dpiFor($pdfPath, $dpi, error: $error);
+        if ($rasterDpi === null) {
+            return null;
+        }
+
+        $exitCode = PageRasterizer::run(
+            $pdfPath,
+            $rasterDpi,
+            1,
+            max(1, PDFHelper::getPageCount($pdfPath)),
+            static fn (int $first, int $last): ?string => Config::getInstance()->buildCommand('pdftoppm', [
+                '[DPI]' => RasterLimit::format($rasterDpi),
+                '[PDF-FILE]' => $pdfPath,
+                '[OUTPUT-PREFIX]' => $directory . '/page',
+            ], ['-f', (string) $first, '-l', (string) $last]),
+            $messages
+        );
+        if ($exitCode !== 0) {
+            $error = $exitCode === null
+                ? 'pdftoppm nicht verfügbar'
+                : 'pdftoppm ' . self::exitReason($exitCode) . ($messages === '' ? '' : " [{$messages}]");
+
+            return null;
+        }
+
+        $pages = self::renderedPages($pdfPath, $directory);
+        $error = $pages === null ? 'Nicht alle Seiten gerendert' : null;
+
+        return $pages;
+    }
+
+    /**
      * Seitenbilder eines pdftoppm-Laufs über das ganze Dokument ("page-07.png")
      * unter ihrer Seitennummer; null, wenn weniger entstanden, als die PDF Seiten hat.
      *
-     * @internal
      * @return non-empty-array<int, string>|null
      */
-    public static function renderedPages(string $pdfPath, string $directory): ?array {
+    private static function renderedPages(string $pdfPath, string $directory): ?array {
         $pages = [];
         foreach (Folder::findByPattern($directory, 'page-*.png') as $png) {
             if (preg_match('/-(\d+)\.png$/', $png, $m) === 1) {

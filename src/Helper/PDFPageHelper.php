@@ -729,23 +729,27 @@ final class PDFPageHelper {
 
         // pdftoppm nummeriert mit führenden Nullen in der Breite der Seitenzahl
         return StagedOutput::writeFiles($outputDir, static function (string $work) use ($config, $executable, $inputPath, $rasterDpi, $firstPage, $lastPage, $quality, $cropBox, $expected): ?int {
-            $command = $config->buildCommand($executable, [
-                '[DPI]' => RasterLimit::format($rasterDpi),
-                '[FIRST]' => (string) $firstPage,
-                '[LAST]' => (string) $lastPage,
-                '[QUALITY]' => (string) max(1, min(100, $quality)),
-                '[PDF-FILE]' => $inputPath,
-                '[OUTPUT-PREFIX]' => $work . '/page',
-            ], $cropBox ? ['-cropbox'] : []);
-            if ($command === null) {
+            $exitCode = PageRasterizer::run(
+                $inputPath,
+                $rasterDpi,
+                $firstPage,
+                $lastPage,
+                static fn (int $first, int $last): ?string => $config->buildCommand($executable, [
+                    '[DPI]' => RasterLimit::format($rasterDpi),
+                    '[FIRST]' => (string) $first,
+                    '[LAST]' => (string) $last,
+                    '[QUALITY]' => (string) max(1, min(100, $quality)),
+                    '[PDF-FILE]' => $inputPath,
+                    '[OUTPUT-PREFIX]' => $work . '/page',
+                ], $cropBox ? ['-cropbox'] : []),
+                $messages
+            );
+            if ($exitCode === null) {
                 self::logError('Konnte pdftoppm-Befehl nicht erstellen');
                 return null;
             }
-
-            $output = [];
-            $returnCode = 0;
-            if (!Shell::executeShellCommand($command . ' 2>&1', $output, $returnCode, timeout: ToolTimeout::forRendering($inputPath, $expected)) || $returnCode !== 0) {
-                self::logError('pdftoppm fehlgeschlagen', ['returnCode' => $returnCode, 'output' => implode("\n", $output)]);
+            if ($exitCode !== 0) {
+                self::logError('pdftoppm fehlgeschlagen', ['returnCode' => $exitCode, 'output' => $messages]);
                 return null;
             }
 

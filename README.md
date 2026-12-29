@@ -248,7 +248,7 @@ Every external tool runs through `CommonToolkit\Helper\Shell` with a time limit 
 
 Scaled limits are capped at 4 h (`ToolTimeout::MAX`) and never drop below `Shell::getDefaultTimeout()`, so `Shell::setDefaultTimeout(…)` in a worker raises them for long OCR runs. When a limit is hit, the whole process tree is killed and the call reports a failure — an OCR reader never returns the text of the remaining pages as a result, and neither does it when a page fails for any other reason (non-zero exit code, missing output, fewer rendered pages than the PDF has) - nothing is cached then; an empty page is not a failure. What happens to the output file is described under [Output Files](#output-files-since-0450). `PDFOptimizeHelper::compress()` tells a failure (including a time-out) apart from "nothing saved" through its optional by-reference parameter `$failed`.
 
-### Parallel OCR (limit since 0.46.0)
+### Parallel OCR and rendering (limit since 0.46.0, rendering since 0.47.0)
 
 OCR works on several pages at once: `ParallelShell` starts one Tesseract process per page, at most one per CPU core and never more than 16, and OCRmyPDF starts one per core. That is right for a program that has the machine to itself. A worker that shares it with others sets a limit for its own PHP process:
 
@@ -259,7 +259,9 @@ ParallelShell::configure(4);    // at most 4 pages at once, also in OCRmyPDF (--
 ParallelShell::configure(null); // back to the default
 ```
 
-The limit applies to every OCR path of the package (`TesseractReader`, `TesseractPageOcr`, `PDFOcrHelper`, `OcrMyPDFReader`) and to the OCRmyPDF runs of `PDFOptimizeHelper`. The result is the same, only slower. The time limits above stay as they are: they already allow for one page after the other.
+The limit applies to every OCR path of the package (`TesseractReader`, `TesseractPageOcr`, `PDFOcrHelper`, `OcrMyPDFReader`), to the OCRmyPDF runs of `PDFOptimizeHelper` and to rendering. The result is the same, only slower. The time limits above stay as they are: they already allow for one page after the other.
+
+Since 0.47.0 the pages are also rendered in parallel, for OCR as well as in `PDFPageHelper::renderPages()` and everything built on it (`thumbnails()`, `blankPages()`, `BarcodeHelper::scanPages()`). `pdftoppm` uses one core and spends most of its time compressing the PNG images; `PageRasterizer` splits the page range and runs several processes under the same limit. A colour scan of 42 pages at 300 dpi took 11 s instead of 53 s on 8 threads. The images are byte for byte those of a single run, under the same names. Pages rendered at the same time together stay below the [pixel limit](#raster-limits-since-0321) of a single page (`RasterLimit::parallelPages()`), so memory use does not grow: at 300 dpi all 16 processes for A4, 8 for A3, one for A0. Each part has its own time limit, `forRendering()` for its pages; if one part fails, the whole run fails.
 
 `phpstan.neon.dist` includes the common-toolkit rule that reports direct process calls (`exec`, `proc_open`, backticks, Symfony Process …) outside `Shell`; the tests are analysed too, but exempt from this rule.
 
